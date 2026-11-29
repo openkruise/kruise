@@ -24,7 +24,7 @@ It consists of several controllers which extend and complement the [Kubernetes c
 
   They all support not only the basic features which are similar to the original Workloads in Kubernetes, but also more advanced abilities like **in-place update**, **configurable scale/upgrade strategies**, **parallel operations**.
 
-  - [**CloneSet** for stateless applications](https://openkruise.io/docs/user-manuals/cloneset/)
+  - [**CloneSet** for stateless applications](https://openkruise.io/docs/user-manuals/cloneset)
   - [**Advanced StatefulSet** for stateful applications](https://openkruise.io/docs/user-manuals/advancedstatefulset)
   - [**Advanced DaemonSet** for daemon applications](https://openkruise.io/docs/user-manuals/advanceddaemonset)
   - [**BroadcastJob** for deploying jobs over specific nodes](https://openkruise.io/docs/user-manuals/broadcastjob)
