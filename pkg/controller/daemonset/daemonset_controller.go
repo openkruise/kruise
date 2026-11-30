@@ -122,6 +122,8 @@ const (
 	FailedPlacementReason = "FailedPlacement"
 	// FailedDaemonPodReason is added to an event when the status of a Pod of a DaemonSet is 'Failed'.
 	FailedDaemonPodReason = "FailedDaemonPod"
+	// SucceededDaemonPodReason is added to an event when the status of a Pod of a DaemonSet is 'Succeeded'.
+	SucceededDaemonPodReason = "SucceededDaemonPod"
 )
 
 /**
@@ -887,6 +889,12 @@ func (dsc *ReconcileDaemonSet) podsShouldBeOnNode(
 				// Emit an event so that it's discoverable to users.
 				dsc.eventRecorder.Eventf(ds, corev1.EventTypeWarning, FailedDaemonPodReason,
 					fmt.Sprintf("Found failed daemon pod %s/%s on node %s, will try to kill it", pod.Namespace, pod.Name, node.Name))
+				podsToDelete = append(podsToDelete, pod.Name)
+			} else if pod.Status.Phase == corev1.PodSucceeded {
+				klog.V(2).InfoS("Found succeeded daemon pod on node, will try to delete it", "pod", klog.KObj(pod), "nodeName", node.Name)
+				// Emit an event so that it's discoverable to users.
+				dsc.eventRecorder.Eventf(ds, corev1.EventTypeNormal, SucceededDaemonPodReason,
+					fmt.Sprintf("Found succeeded daemon pod %s/%s on node %s, will try to delete it", pod.Namespace, pod.Name, node.Name))
 				podsToDelete = append(podsToDelete, pod.Name)
 			} else if isPodPreDeleting(pod) {
 				klog.V(3).InfoS("Found daemon pod on node is in PreparingDelete state, will try to kill it", "pod", klog.KObj(pod), "nodeName", node.Name)

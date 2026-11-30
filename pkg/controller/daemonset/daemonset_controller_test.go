@@ -409,3 +409,61 @@ func Test_isControlledByDaemonSet(t *testing.T) {
 		})
 	}
 }
+
+// A daemon pod can end in the Succeeded phase, e.g. after a graceful node shutdown.
+// It has to be deleted so that a new pod is created on the node.
+func TestDaemonSetDeletesSucceededPods(t *testing.T) {
+	tests := []struct {
+		name                                             string
+		numSucceededPods, numNormalPods                  int
+		expectedCreates, expectedDeletes, expectedEvents int
+	}{
+		{
+			name:             "1 succeeded pod (delete 1), 0 normal pods (create in the next sync)",
+			numSucceededPods: 1, numNormalPods: 0,
+			expectedCreates: 0, expectedDeletes: 1, expectedEvents: 1,
+		},
+		{
+			name:             "1 succeeded pod (delete 1), 1 normal pod (keep it)",
+			numSucceededPods: 1, numNormalPods: 1,
+			expectedCreates: 0, expectedDeletes: 1, expectedEvents: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ds := newDaemonSet("foo")
+			manager, podControl, _, err := newTestController(ds)
+			if err != nil {
+				t.Fatalf("error creating DaemonSets controller: %v", err)
+			}
+			if err := manager.dsStore.Add(ds); err != nil {
+				t.Fatal(err)
+			}
+			addNodes(manager.nodeStore, 0, 1, nil)
+			succeededPods := map[string]bool{}
+			for i := 0; i < tt.numSucceededPods; i++ {
+				pod := newPod(fmt.Sprintf("%s-succeeded-", ds.Name), "node-0", simpleDaemonSetLabel, ds)
+				pod.Status.Phase = corev1.PodSucceeded
+				if err := manager.podStore.Add(pod); err != nil {
+					t.Fatal(err)
+				}
+				succeededPods[pod.Name] = true
+			}
+			for i := 0; i < tt.numNormalPods; i++ {
+				pod := newPod(fmt.Sprintf("%s-", ds.Name), "node-0", simpleDaemonSetLabel, ds)
+				pod.Status.Phase = corev1.PodRunning
+				if err := manager.podStore.Add(pod); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			expectSyncDaemonSets(t, manager, ds, podControl, tt.expectedCreates, tt.expectedDeletes, tt.expectedEvents)
+			for _, name := range podControl.DeletePodName {
+				if !succeededPods[name] {
+					t.Errorf("deleted pod %s, want only succeeded pods to be deleted", name)
+				}
+			}
+		})
+	}
+}
