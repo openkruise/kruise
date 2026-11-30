@@ -169,15 +169,15 @@ func (h *ResourceDistributionCreateUpdateHandler) validateResourceDistributionSp
 func validateResourceDistributionTargets(targets appsv1beta1.ResourceDistributionTargets, fldPath *field.Path) (allErrs field.ErrorList) {
 	conflicted := make([]string, 0)
 	includedNS := sets.NewString()
-	for _, namespace := range targets.IncludedNamespaces.List {
+	for i, namespace := range targets.IncludedNamespaces.List {
 		includedNS.Insert(namespace.Name)
 		for _, msg := range coreval.ValidateNamespaceName(namespace.Name, false) {
-			allErrs = append(allErrs, field.Invalid(fldPath.Child("includedNamespaces"), namespace.Name, msg))
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("includedNamespaces", "list").Index(i).Child("name"), namespace.Name, msg))
 		}
 	}
-	for _, namespace := range targets.ExcludedNamespaces.List {
+	for i, namespace := range targets.ExcludedNamespaces.List {
 		for _, msg := range coreval.ValidateNamespaceName(namespace.Name, false) {
-			allErrs = append(allErrs, field.Invalid(fldPath.Child("excludedNamespaces"), namespace.Name, msg))
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("excludedNamespaces", "list").Index(i).Child("name"), namespace.Name, msg))
 		}
 		if includedNS.Has(namespace.Name) {
 			conflicted = append(conflicted, namespace.Name)
