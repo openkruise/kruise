@@ -61,6 +61,7 @@ import (
 	"github.com/openkruise/kruise/pkg/util/fieldindex"
 	historyutil "github.com/openkruise/kruise/pkg/util/history"
 	imagejobutilfunc "github.com/openkruise/kruise/pkg/util/imagejob/utilfunction"
+	"github.com/openkruise/kruise/pkg/util/inplaceupdate"
 	"github.com/openkruise/kruise/pkg/util/ratelimiter"
 	"github.com/openkruise/kruise/pkg/util/refmanager"
 	"github.com/openkruise/kruise/pkg/util/volumeclaimtemplate"
@@ -397,6 +398,9 @@ func (r *ReconcileCloneSet) doReconcile(request reconcile.Request) (res reconcil
 	if syncErr == nil && instance.Spec.MinReadySeconds > 0 && newStatus.AvailableReplicas != newStatus.ReadyReplicas {
 		clonesetutils.DurationStore.Push(request.String(), time.Second*time.Duration(instance.Spec.MinReadySeconds))
 	}
+	if inplaceupdate.IsReadinessConflict(syncErr) {
+		return reconcile.Result{Requeue: true}, nil
+	}
 	return reconcile.Result{RequeueAfter: clonesetutils.DurationStore.Pop(request.String())}, syncErr
 }
 
@@ -439,7 +443,7 @@ func (r *ReconcileCloneSet) syncCloneSet(
 	}
 
 	podsUpdateErr = r.syncControl.Update(updateSet, currentRevision, updateRevision, revisions, filteredPods, filteredPVCs)
-	if podsUpdateErr != nil {
+	if podsUpdateErr != nil && !inplaceupdate.IsReadinessConflict(podsUpdateErr) {
 		cond := appsv1beta1.CloneSetCondition{
 			Type:               appsv1beta1.CloneSetConditionFailedUpdate,
 			Status:             v1.ConditionTrue,
@@ -447,9 +451,9 @@ func (r *ReconcileCloneSet) syncCloneSet(
 			Message:            podsUpdateErr.Error(),
 		}
 		clonesetutils.SetCloneSetCondition(newStatus, cond)
-		if err == nil {
-			err = podsUpdateErr
-		}
+	}
+	if err == nil {
+		err = podsUpdateErr
 	}
 
 	return err

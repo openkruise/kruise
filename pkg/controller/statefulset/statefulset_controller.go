@@ -293,7 +293,11 @@ func (ssc *ReconcileStatefulSet) Reconcile(ctx context.Context, request reconcil
 	}
 
 	err = ssc.syncStatefulSet(ctx, set, pods)
-	return reconcile.Result{RequeueAfter: durationStore.Pop(getStatefulSetKey(set))}, err
+	delay := durationStore.Pop(getStatefulSetKey(set))
+	if inplaceupdate.IsReadinessConflict(err) {
+		return reconcile.Result{Requeue: true}, nil
+	}
+	return reconcile.Result{RequeueAfter: delay}, err
 }
 
 // adoptOrphanRevisions adopts any orphaned ControllerRevisions matched by set's Selector.

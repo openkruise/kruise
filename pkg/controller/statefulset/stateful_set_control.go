@@ -159,6 +159,8 @@ func (ssc *defaultStatefulSetControl) performUpdate(
 	}
 
 	switch {
+	case inplaceupdate.IsReadinessConflict(getStatusErr) && updateStatusErr != nil:
+		return currentRevision, updateRevision, updateStatusErr
 	case getStatusErr != nil && updateStatusErr != nil:
 		klog.ErrorS(updateStatusErr, "Could not update status", "statefulSet", klog.KObj(set))
 		return currentRevision, updateRevision, getStatusErr
@@ -777,8 +779,10 @@ func (ssc *defaultStatefulSetControl) refreshPodState(set *appsv1beta1.StatefulS
 
 	res := ssc.inplaceControl.Refresh(pod, opts)
 	if res.RefreshErr != nil {
-		klog.ErrorS(res.RefreshErr, "AdvancedStatefulSet failed to update pod condition for inplace",
-			"statefulSet", klog.KObj(set), "pod", klog.KObj(pod))
+		if !inplaceupdate.IsReadinessConflict(res.RefreshErr) {
+			klog.ErrorS(res.RefreshErr, "AdvancedStatefulSet failed to update pod condition for inplace",
+				"statefulSet", klog.KObj(set), "pod", klog.KObj(pod))
+		}
 		return false, 0, res.RefreshErr
 	}
 
@@ -1172,8 +1176,10 @@ func (ssc *defaultStatefulSetControl) processReplica(
 	// Update InPlaceUpdateReady condition for pod
 	_, duration, err := ssc.refreshPodState(set, replicas[i], status.UpdateRevision)
 	if err != nil {
-		logger.Error(err, "StatefulSet failed to update pod condition for inplace",
-			"statefulSet", klog.KObj(set), "pod", klog.KObj(replicas[i]))
+		if !inplaceupdate.IsReadinessConflict(err) {
+			logger.Error(err, "StatefulSet failed to update pod condition for inplace",
+				"statefulSet", klog.KObj(set), "pod", klog.KObj(replicas[i]))
+		}
 		return true, false, err
 	} else if duration > 0 {
 		durationStore.Push(getStatefulSetKey(set), duration)

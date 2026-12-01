@@ -25,6 +25,7 @@ import (
 
 	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -252,6 +253,48 @@ func TestCheckInPlaceUpdateCompleted(t *testing.T) {
 		if err := DefaultCheckInPlaceUpdateCompleted(p); err == nil {
 			t.Errorf("pod %s expected check failure, got no error", p.Name)
 		}
+	}
+}
+
+func TestRefreshReadinessConflict(t *testing.T) {
+	pod := &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pod", ResourceVersion: "2"},
+		Spec: v1.PodSpec{
+			ReadinessGates: []v1.PodReadinessGate{{ConditionType: appspub.InPlaceUpdateReady}},
+		},
+	}
+	client := fake.NewClientBuilder().WithStatusSubresource(&v1.Pod{}).WithObjects(pod).Build()
+	ctrl := New(client, revisionadapter.NewDefaultImpl())
+
+	stale := pod.DeepCopy()
+	stale.ResourceVersion = "1"
+	if err := ctrl.Refresh(stale, nil).RefreshErr; !IsReadinessConflict(err) || !apierrors.IsConflict(err) {
+		t.Fatalf("expected a readiness conflict for the stale Pod, got %v", err)
+	}
+
+	key := types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}
+	latest := &v1.Pod{}
+	if err := client.Get(context.Background(), key, latest); err != nil {
+		t.Fatal(err)
+	}
+	ready := &v1.PodCondition{Type: appspub.InPlaceUpdateReady, Status: v1.ConditionTrue}
+	if hasEqualCondition(latest, ready) {
+		t.Fatal("the stale write marked the Pod ready")
+	}
+	if err := ctrl.Refresh(latest, nil).RefreshErr; err != nil {
+		t.Fatalf("refresh with the current Pod failed: %v", err)
+	}
+	if err := client.Get(context.Background(), key, latest); err != nil {
+		t.Fatal(err)
+	}
+	if !hasEqualCondition(latest, ready) {
+		t.Fatal("the fresh write did not mark the Pod ready")
+	}
+
+	missing := pod.DeepCopy()
+	missing.Name = "missing"
+	if err := ctrl.Refresh(missing, nil).RefreshErr; IsReadinessConflict(err) || !apierrors.IsNotFound(err) {
+		t.Fatalf("expected an ordinary not-found error, got %v", err)
 	}
 }
 
