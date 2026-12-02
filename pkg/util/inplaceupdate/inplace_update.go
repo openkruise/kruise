@@ -18,6 +18,7 @@ package inplaceupdate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -25,6 +26,7 @@ import (
 
 	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	coreinformers "k8s.io/client-go/informers/core/v1"
@@ -45,6 +47,7 @@ var (
 	containerImagePatchRexp     = regexp.MustCompile("^/spec/containers/([0-9]+)/image$")
 	containerResourcesPatchRexp = regexp.MustCompile("^/spec/containers/([0-9]+)/resources/.*$")
 	rfc6901Decoder              = strings.NewReplacer("~1", "/", "~0", "~")
+	errReadinessConflict        = errors.New("pod readiness status changed during in-place refresh")
 
 	Clock clock.Clock = clock.RealClock{}
 )
@@ -52,6 +55,11 @@ var (
 type RefreshResult struct {
 	RefreshErr    error
 	DelayDuration time.Duration
+}
+
+// IsReadinessConflict reports whether a new reconciliation must recheck the Pod before marking it ready.
+func IsReadinessConflict(err error) bool {
+	return errors.Is(err, errReadinessConflict)
 }
 
 type UpdateResult struct {
@@ -176,6 +184,9 @@ func (c *realControl) Refresh(pod *v1.Pod, opts *UpdateOptions) RefreshResult {
 	// Do not retry on conflict; only update the condition for the checked Pod version.
 	// see https://github.com/openkruise/kruise/pull/2274
 	err := c.updateCondition(pod, newCondition)
+	if apierrors.IsConflict(err) {
+		err = fmt.Errorf("%w: %w", errReadinessConflict, err)
+	}
 	return RefreshResult{RefreshErr: err}
 }
 

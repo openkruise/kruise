@@ -328,6 +328,9 @@ func (dsc *ReconcileDaemonSet) Reconcile(ctx context.Context, request reconcile.
 	}()
 
 	err := dsc.syncDaemonSet(ctx, request)
+	if inplaceupdate.IsReadinessConflict(err) {
+		return reconcile.Result{Requeue: true}, nil
+	}
 	return reconcile.Result{RequeueAfter: durationStore.Pop(request.String())}, err
 }
 
@@ -1074,7 +1077,9 @@ func (dsc *ReconcileDaemonSet) refreshUpdateStates(ctx context.Context, ds *apps
 		}
 		res := dsc.inplaceControl.Refresh(pod, opts)
 		if res.RefreshErr != nil {
-			klog.ErrorS(res.RefreshErr, "DaemonSet failed to update pod condition for inplace", "daemonSet", klog.KObj(ds), "pod", klog.KObj(pod))
+			if !inplaceupdate.IsReadinessConflict(res.RefreshErr) {
+				klog.ErrorS(res.RefreshErr, "DaemonSet failed to update pod condition for inplace", "daemonSet", klog.KObj(ds), "pod", klog.KObj(pod))
+			}
 			return res.RefreshErr
 		}
 		if res.DelayDuration != 0 {

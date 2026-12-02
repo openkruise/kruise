@@ -167,8 +167,10 @@ func (c *realControl) refreshPodState(cs *appsv1beta1.CloneSet, coreControl clon
 
 	res := c.inplaceControl.Refresh(pod, opts)
 	if res.RefreshErr != nil {
-		klog.ErrorS(res.RefreshErr, "CloneSet failed to update pod condition for inplace",
-			"cloneSet", klog.KObj(cs), "pod", klog.KObj(pod))
+		if !inplaceupdate.IsReadinessConflict(res.RefreshErr) {
+			klog.ErrorS(res.RefreshErr, "CloneSet failed to update pod condition for inplace",
+				"cloneSet", klog.KObj(cs), "pod", klog.KObj(pod))
+		}
 		return false, 0, res.RefreshErr
 	}
 
