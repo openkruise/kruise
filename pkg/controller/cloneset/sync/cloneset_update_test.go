@@ -25,6 +25,7 @@ import (
 
 	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -79,6 +80,24 @@ func (mc *manageCase) initial() []client.Object {
 
 func getInt32Pointer(i int32) *int32 {
 	return &i
+}
+
+func TestUpdatePropagatesReadinessConflict(t *testing.T) {
+	pod := &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: "default", ResourceVersion: "2"},
+		Spec:       v1.PodSpec{ReadinessGates: []v1.PodReadinessGate{{ConditionType: appspub.InPlaceUpdateReady}}},
+	}
+	fakeClient := fake.NewClientBuilder().WithStatusSubresource(&v1.Pod{}).WithObjects(pod).Build()
+	ctrl := New(fakeClient, record.NewFakeRecorder(1))
+	cs := &appsv1beta1.CloneSet{ObjectMeta: metav1.ObjectMeta{Name: "cloneset", Namespace: pod.Namespace}}
+	revision := &apps.ControllerRevision{ObjectMeta: metav1.ObjectMeta{Name: "revision"}}
+	stale := pod.DeepCopy()
+	stale.ResourceVersion = "1"
+
+	err := ctrl.Update(cs, revision, revision, nil, []*v1.Pod{stale}, nil)
+	if !inplaceupdate.IsReadinessConflict(err) || !apierrors.IsConflict(err) {
+		t.Fatalf("expected a readiness conflict from the stale Pod, got %v", err)
+	}
 }
 
 func TestUpdate(t *testing.T) {

@@ -27,6 +27,7 @@ import (
 
 	apps "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -40,6 +41,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
 	v1core "k8s.io/client-go/kubernetes/typed/core/v1"
+	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/flowcontrol"
@@ -52,13 +54,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/openkruise/kruise/apis"
+	appspub "github.com/openkruise/kruise/apis/apps/pub"
 	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 	kruiseclientset "github.com/openkruise/kruise/pkg/client/clientset/versioned"
 	kruisefake "github.com/openkruise/kruise/pkg/client/clientset/versioned/fake"
 	kruiseinformers "github.com/openkruise/kruise/pkg/client/informers/externalversions"
 	kruiseappsinformers "github.com/openkruise/kruise/pkg/client/informers/externalversions/apps/v1beta1"
 	kruiseExpectations "github.com/openkruise/kruise/pkg/util/expectations"
+	"github.com/openkruise/kruise/pkg/util/inplaceupdate"
 	"github.com/openkruise/kruise/pkg/util/lifecycle"
+	"github.com/openkruise/kruise/pkg/util/revisionadapter"
 )
 
 var (
@@ -233,6 +238,63 @@ func newTestController(initialObjects ...runtime.Object) (*daemonSetsController,
 	podControl.expectations = newDsc.expectations
 
 	return newDsc, podControl, client, nil
+}
+
+func TestReconcileAfterReadinessWriteFailure(t *testing.T) {
+	for _, conflict := range []bool{true, false} {
+		name := "propagate other errors"
+		if conflict {
+			name = "requeue a conflict"
+		}
+		t.Run(name, func(t *testing.T) {
+			ds := newDaemonSet("readiness-test")
+			ds.Spec.Template.Spec.ReadinessGates = []corev1.PodReadinessGate{{ConditionType: appspub.InPlaceUpdateReady}}
+			node := newNode("node", nil)
+			pod := newPod("readiness-test-", node.Name, ds.Spec.Template.Labels, ds)
+			manager, _, client, err := newTestController(ds, node, pod)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := manager.dsStore.Add(ds); err != nil {
+				t.Fatal(err)
+			}
+			if err := manager.nodeStore.Add(node); err != nil {
+				t.Fatal(err)
+			}
+			if err := manager.podStore.Add(pod); err != nil {
+				t.Fatal(err)
+			}
+			manager.inplaceControl = inplaceupdate.NewForTypedClient(client, revisionadapter.NewDefaultImpl())
+
+			var writeErr error = apierrors.NewNotFound(corev1.Resource("pods"), pod.Name)
+			if conflict {
+				writeErr = apierrors.NewConflict(corev1.Resource("pods"), pod.Name, fmt.Errorf("pod status changed"))
+			}
+			writes := 0
+			client.PrependReactor("update", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				if action.GetSubresource() != "status" {
+					return false, nil, nil
+				}
+				writes++
+				return true, nil, writeErr
+			})
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			request := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: ds.Namespace, Name: ds.Name}}
+			result, err := manager.Reconcile(ctx, request)
+			if writes != 1 {
+				t.Fatalf("expected one readiness write, got %d", writes)
+			}
+			if conflict {
+				if err != nil || !result.Requeue {
+					t.Fatalf("expected a requeue without an error, got %v, %v", result, err)
+				}
+			} else if err != writeErr || result.Requeue {
+				t.Fatalf("expected the original error without a requeue result, got %v, %v", result, err)
+			}
+		})
+	}
 }
 
 func NewDaemonSetController(
