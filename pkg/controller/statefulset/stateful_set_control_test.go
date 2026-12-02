@@ -48,6 +48,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	storagelisters "k8s.io/client-go/listers/storage/v1"
+	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	podutil "k8s.io/kubernetes/pkg/api/v1/pod"
@@ -99,6 +100,64 @@ func setupController(client clientset.Interface, kruiseClient kruiseclientset.In
 		informerFactory.Storage().V1().StorageClasses().Informer().HasSynced,
 	)
 	return om, ssu, ssc, stop
+}
+
+func TestPerformUpdateReadinessConflict(t *testing.T) {
+	workloadStatusErr := errors.New("cannot update StatefulSet status")
+	for _, tc := range []struct {
+		name        string
+		podConflict bool
+		statusErr   error
+	}{
+		{name: "report the pod readiness conflict", podConflict: true},
+		{name: "preserve the separate StatefulSet status failure", podConflict: true, statusErr: workloadStatusErr},
+		{name: "preserve other pod errors", statusErr: workloadStatusErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set := newStatefulSet(1)
+			pod := newStatefulSetPod(set, 0)
+			pod.Status.Phase = v1.PodRunning
+			inplaceupdate.InjectReadinessGate(pod)
+			client := fake.NewSimpleClientset(pod)
+			_, statusUpdater, control, stop := setupController(client, kruisefake.NewSimpleClientset(set))
+			defer close(stop)
+			ssc := control.(*defaultStatefulSetControl)
+			ssc.inplaceControl = inplaceupdate.NewForTypedClient(client, revisionadapter.NewDefaultImpl())
+			statusUpdater.SetUpdateStatefulSetStatusError(tc.statusErr, 0)
+
+			writes := 0
+			var podStatusErr error = apierrors.NewNotFound(v1.Resource("pods"), pod.Name)
+			if tc.podConflict {
+				podStatusErr = apierrors.NewConflict(v1.Resource("pods"), pod.Name, errors.New("pod status changed"))
+			}
+			client.PrependReactor("update", "pods", func(action clienttesting.Action) (bool, apiruntime.Object, error) {
+				if action.GetSubresource() != "status" {
+					return false, nil, nil
+				}
+				writes++
+				return true, nil, podStatusErr
+			})
+
+			_, _, err := ssc.performUpdate(context.Background(), set, []*v1.Pod{pod}, nil)
+			if writes != 1 {
+				t.Fatalf("expected one pod readiness write, got %d", writes)
+			}
+			switch {
+			case !tc.podConflict:
+				if !errors.Is(err, podStatusErr) {
+					t.Fatalf("expected pod status error, got %v", err)
+				}
+			case tc.statusErr != nil:
+				if !errors.Is(err, tc.statusErr) {
+					t.Fatalf("expected StatefulSet status error, got %v", err)
+				}
+			default:
+				if !inplaceupdate.IsReadinessConflict(err) {
+					t.Fatalf("expected pod readiness conflict, got %v", err)
+				}
+			}
+		})
+	}
 }
 
 func burst(set *appsv1beta1.StatefulSet) *appsv1beta1.StatefulSet {
