@@ -38,6 +38,9 @@ const (
 	// CloneSetShortHash enables CloneSet controller only set revision hash name to pod label.
 	CloneSetShortHash featuregate.Feature = "CloneSetShortHash"
 
+	// CloneSetDeleteTerminalPods lets CloneSet remove completed or failed Pods after a rollout.
+	CloneSetDeleteTerminalPods featuregate.Feature = "CloneSetDeleteTerminalPods"
+
 	// KruisePodReadinessGate enables Kruise webhook to inject 'KruisePodReady' readiness-gate to
 	// all Pods during creation.
 	// Otherwise, it will only be injected to Pods created by Kruise workloads.
@@ -169,6 +172,7 @@ var defaultFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
 	DaemonWatchingPod: {Default: true, PreRelease: featuregate.Beta},
 
 	CloneSetShortHash:                         {Default: false, PreRelease: featuregate.Alpha},
+	CloneSetDeleteTerminalPods:                {Default: false, PreRelease: featuregate.Alpha},
 	KruisePodReadinessGate:                    {Default: false, PreRelease: featuregate.Alpha},
 	PreDownloadImageForInPlaceUpdate:          {Default: false, PreRelease: featuregate.Alpha},
 	CloneSetPartitionRollback:                 {Default: false, PreRelease: featuregate.Alpha},
