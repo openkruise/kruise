@@ -386,6 +386,10 @@ func (r *ReconcileCloneSet) doReconcile(request reconcile.Request) (res reconcil
 		return reconcile.Result{}, err
 	}
 
+	if syncErr == nil {
+		syncErr = r.deleteTerminalPods(instance, &newStatus, filterOutPods)
+	}
+
 	if err = r.truncatePodsToDelete(instance, filteredPods); err != nil {
 		klog.ErrorS(err, "Failed to truncate podsToDelete for CloneSet", "cloneSet", request)
 	}
@@ -563,6 +567,31 @@ func (r *ReconcileCloneSet) getOwnedPVCs(cs *appsv1beta1.CloneSet) ([]*v1.Persis
 }
 
 // truncatePodsToDelete truncates any non-live pod names in spec.scaleStrategy.podsToDelete.
+// deleteTerminalPods removes only Pods controlled by the CloneSet. Wait until
+// replacements are ready so failed Pods remain available for debugging a rollout.
+func (r *ReconcileCloneSet) deleteTerminalPods(cs *appsv1beta1.CloneSet, status *appsv1beta1.CloneSetStatus, pods []*v1.Pod) error {
+	if !utilfeature.DefaultFeatureGate.Enabled(features.CloneSetDeleteTerminalPods) || !cs.DeletionTimestamp.IsZero() ||
+		cs.Spec.Replicas == nil || status.Replicas != *cs.Spec.Replicas || status.UpdatedReadyReplicas != *cs.Spec.Replicas {
+		return nil
+	}
+
+	for _, pod := range pods {
+		if pod.Status.Phase != v1.PodFailed && pod.Status.Phase != v1.PodSucceeded {
+			continue
+		}
+		if !pod.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(pod, cs) {
+			continue
+		}
+		// Protect a replacement at the same name and recheck ownership if the
+		// Pod changed after it was listed.
+		preconditions := client.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion}
+		if err := r.Delete(context.TODO(), pod, preconditions); err != nil && !errors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r *ReconcileCloneSet) truncatePodsToDelete(cs *appsv1beta1.CloneSet, pods []*v1.Pod) error {
 	if len(cs.Spec.ScaleStrategy.PodsToDelete) == 0 {
 		return nil
