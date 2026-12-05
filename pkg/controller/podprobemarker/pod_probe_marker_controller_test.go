@@ -2088,3 +2088,36 @@ func TestMarkerServerlessPod(t *testing.T) {
 	}
 
 }
+
+func TestRemovePodProbeFromNodePodProbe(t *testing.T) {
+	probe := func(name string) appsv1alpha1.ContainerProbe {
+		return appsv1alpha1.ContainerProbe{Name: name, ContainerName: "main"}
+	}
+	npp := &appsv1alpha1.NodePodProbe{
+		ObjectMeta: metav1.ObjectMeta{Name: "node-1"},
+		Spec: appsv1alpha1.NodePodProbeSpec{
+			PodProbes: []appsv1alpha1.PodProbe{
+				{
+					Name:      "pod-1",
+					Namespace: "default",
+					UID:       "uid-1",
+					Probes:    []appsv1alpha1.ContainerProbe{probe("web#idle"), probe("myweb#idle")},
+				},
+			},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(npp).Build()
+	r := &ReconcilePodProbeMarker{Client: fakeClient}
+	if err := r.removePodProbeFromNodePodProbe("default", "web", "node-1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	got := &appsv1alpha1.NodePodProbe{}
+	if err := fakeClient.Get(context.TODO(), client.ObjectKey{Name: "node-1"}, got); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got.Spec.PodProbes) != 1 || !reflect.DeepEqual(got.Spec.PodProbes[0].Probes, []appsv1alpha1.ContainerProbe{probe("myweb#idle")}) {
+		t.Fatalf("expect only probes of web to be removed, but got: %v", util.DumpJSON(got.Spec))
+	}
+}
