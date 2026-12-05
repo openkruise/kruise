@@ -497,7 +497,7 @@ func (r *ReconcilePodProbeMarker) removePodProbeFromNodePodProbe(ppmNamespace, p
 		for i := range podProbe.Probes {
 			probe := podProbe.Probes[i]
 			// probe.Name -> podProbeMarker.Name#probe.Name
-			if !strings.Contains(probe.Name, fmt.Sprintf("%s#", ppmName)) {
+			if !strings.HasPrefix(probe.Name, fmt.Sprintf("%s#", ppmName)) {
 				newPodProbe.Probes = append(newPodProbe.Probes, probe)
 			}
 		}
