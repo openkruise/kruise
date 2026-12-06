@@ -178,6 +178,28 @@ func TestCompare(t *testing.T) {
 			podJ:     map[string]string{"key2": "o-10"},
 			expected: true,
 		},
+		{
+			strategy: &appspub.UpdatePriorityStrategy{
+				OrderPriority: []appspub.UpdatePriorityOrderTerm{
+					{OrderedKey: "key1"},
+					{OrderedKey: "key2"},
+				},
+			},
+			podI:     map[string]string{},
+			podJ:     map[string]string{"key1": "o-10"},
+			expected: false,
+		},
+		{
+			strategy: &appspub.UpdatePriorityStrategy{
+				OrderPriority: []appspub.UpdatePriorityOrderTerm{
+					{OrderedKey: "key1"},
+					{OrderedKey: "key2"},
+				},
+			},
+			podI:     map[string]string{"key2": "o-10"},
+			podJ:     map[string]string{"other": "o-20"},
+			expected: true,
+		},
 	}
 
 	for i, tc := range cases {
@@ -343,6 +365,60 @@ func Test_prioritySort_Sort(t *testing.T) {
 				indexes: []int{0, 1, 2, 3},
 			},
 			want: []int{0, 1, 2, 3},
+		},
+		{
+			name: "order priority strategy, Pods without any ordered key are put behind those have one",
+			fields: fields{
+				strategy: &appspub.UpdatePriorityStrategy{
+					OrderPriority: []appspub.UpdatePriorityOrderTerm{
+						{OrderedKey: "key1"},
+						{OrderedKey: "key2"},
+					},
+				},
+			},
+			args: args{
+				pods: []*v1.Pod{
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "pod-0",
+						},
+					},
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "pod-1",
+							Labels: map[string]string{
+								"key2": "5",
+							},
+						},
+					},
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "pod-2",
+							Labels: map[string]string{
+								"key1": "5",
+							},
+						},
+					},
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "pod-3",
+							Labels: map[string]string{
+								"key1": "10",
+							},
+						},
+					},
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "pod-4",
+							Labels: map[string]string{
+								"hello": "world",
+							},
+						},
+					},
+				},
+				indexes: []int{0, 1, 2, 3, 4},
+			},
+			want: []int{3, 2, 1, 0, 4},
 		},
 	}
 	for _, tt := range tests {
