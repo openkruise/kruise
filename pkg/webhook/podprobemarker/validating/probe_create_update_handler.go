@@ -150,6 +150,10 @@ func validatePodProbeMarkerSpec(obj *appsv1alpha1.PodProbeMarker, fldPath *field
 			allErrs = append(allErrs, field.Invalid(probePath, probe, "podConditionType and markerPolicy cannot be empty at the same time"))
 			return allErrs
 		}
+		if k8sNativePodConditions.Has(probe.PodConditionType) {
+			allErrs = append(allErrs, field.Invalid(probePath.Child("podConditionType"), probe.PodConditionType, fmt.Sprintf("podConditionType can't be %s", probe.PodConditionType)))
+			return allErrs
+		}
 		if probe.PodConditionType != "" && uniqueConditionType.Has(probe.PodConditionType) {
 			allErrs = append(allErrs, field.Invalid(probePath.Child("podConditionType"), probe.PodConditionType, fmt.Sprintf("podConditionType %s must be unique in podProbeMarker", probe.PodConditionType)))
 			return allErrs
