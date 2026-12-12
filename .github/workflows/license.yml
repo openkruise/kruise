@@ -24,6 +24,7 @@ jobs:
         with:
           ruby-version: 2.6
       - name: Install dependencies
-        run: gem install license_finder
+        # 7.2.3 installs rubyzip 3, which needs Ruby 3.0 or later.
+        run: gem install license_finder -v 7.2.1
       - name: Run tests
         run: license_finder --decisions_file .license/dependency_decisions.yml
