@@ -89,7 +89,9 @@ func (r *realStatusUpdater) inconsistentStatus(cs *appsv1beta1.CloneSet, newStat
 		newStatus.UpdateRevision != oldStatus.UpdateRevision ||
 		newStatus.CurrentRevision != oldStatus.CurrentRevision ||
 		newStatus.LabelSelector != oldStatus.LabelSelector ||
-		hasProgressingConditionChanged(cs.Status, *newStatus)
+		hasConditionChanged(oldStatus, *newStatus, appsv1beta1.CloneSetConditionTypeProgressing) ||
+		hasConditionChanged(oldStatus, *newStatus, appsv1beta1.CloneSetConditionFailedScale) ||
+		hasConditionChanged(oldStatus, *newStatus, appsv1beta1.CloneSetConditionFailedUpdate)
 }
 
 func (r *realStatusUpdater) calculateStatus(cs *appsv1beta1.CloneSet, newStatus *appsv1beta1.CloneSetStatus, pods []*v1.Pod) {
@@ -189,9 +191,9 @@ func (r *realStatusUpdater) calculateProgressingStatus(cs *appsv1beta1.CloneSet,
 	}
 }
 
-func hasProgressingConditionChanged(oldStatus appsv1beta1.CloneSetStatus, newStatus appsv1beta1.CloneSetStatus) bool {
-	oldCond := clonesetutils.GetCloneSetCondition(oldStatus, appsv1beta1.CloneSetConditionTypeProgressing)
-	newCond := clonesetutils.GetCloneSetCondition(newStatus, appsv1beta1.CloneSetConditionTypeProgressing)
+func hasConditionChanged(oldStatus, newStatus appsv1beta1.CloneSetStatus, condType appsv1beta1.CloneSetConditionType) bool {
+	oldCond := clonesetutils.GetCloneSetCondition(oldStatus, condType)
+	newCond := clonesetutils.GetCloneSetCondition(newStatus, condType)
 
 	if oldCond == nil && newCond == nil {
 		return false

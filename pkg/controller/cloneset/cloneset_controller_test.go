@@ -39,12 +39,14 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/kubernetes/pkg/apis/apps"
 	"k8s.io/kubernetes/pkg/controller/history"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -511,6 +513,127 @@ func TestSyncCloneSet(t *testing.T) {
 				if len(newPods) != num {
 					t.Fatalf("expect(%d), but get(%d)", num, len(newPods))
 				}
+			}
+		})
+	}
+}
+
+type fakeSyncControl struct {
+	scaling   bool
+	scaleErr  error
+	updateErr error
+	called    bool
+}
+
+func (f *fakeSyncControl) Scale(_, _ *appsv1beta1.CloneSet, _, _ string, _ []*v1.Pod, _ []*v1.PersistentVolumeClaim) (bool, error) {
+	f.called = true
+	return f.scaling, f.scaleErr
+}
+
+func (f *fakeSyncControl) Update(_ *appsv1beta1.CloneSet, _, _ *appsv1.ControllerRevision, _ []*appsv1.ControllerRevision, _ []*v1.Pod, _ []*v1.PersistentVolumeClaim) error {
+	return f.updateErr
+}
+
+func TestFailedConditions(t *testing.T) {
+	failure := errors.New("failure")
+	cases := []struct {
+		name string
+		// syncs are the results of consecutive reconciles
+		syncs         []fakeSyncControl
+		expected      []appsv1beta1.CloneSetConditionType
+		statusUpdates int
+	}{
+		{
+			name:          "scale fails",
+			syncs:         []fakeSyncControl{{}, {scaleErr: failure}},
+			expected:      []appsv1beta1.CloneSetConditionType{appsv1beta1.CloneSetConditionFailedScale},
+			statusUpdates: 2,
+		},
+		{
+			name:          "scale keeps failing",
+			syncs:         []fakeSyncControl{{scaleErr: failure}, {scaleErr: failure}},
+			expected:      []appsv1beta1.CloneSetConditionType{appsv1beta1.CloneSetConditionFailedScale},
+			statusUpdates: 1,
+		},
+		{
+			name:          "scale works again",
+			syncs:         []fakeSyncControl{{scaleErr: failure}, {}},
+			statusUpdates: 2,
+		},
+		{
+			name:          "update fails",
+			syncs:         []fakeSyncControl{{}, {updateErr: failure}},
+			expected:      []appsv1beta1.CloneSetConditionType{appsv1beta1.CloneSetConditionFailedUpdate},
+			statusUpdates: 2,
+		},
+		{
+			name:          "update works again",
+			syncs:         []fakeSyncControl{{updateErr: failure}, {}},
+			statusUpdates: 2,
+		},
+		{
+			name:          "update is not tried again while scaling",
+			syncs:         []fakeSyncControl{{updateErr: failure}, {scaling: true}},
+			expected:      []appsv1beta1.CloneSetConditionType{appsv1beta1.CloneSetConditionFailedUpdate},
+			statusUpdates: 1,
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			cs := cloneSetDemo.DeepCopy()
+			cs.Name = "failed-conditions"
+			cs.Status = appsv1beta1.CloneSetStatus{}
+			statusUpdates := 0
+			noOwner := func(client.Object) []string { return nil }
+			fakeClient := fake.NewClientBuilder().WithScheme(testscheme).
+				WithObjects(cs).WithStatusSubresource(cs).
+				WithIndex(&v1.Pod{}, fieldindex.IndexNameForOwnerRefUID, noOwner).
+				WithIndex(&v1.PersistentVolumeClaim{}, fieldindex.IndexNameForOwnerRefUID, noOwner).
+				WithInterceptorFuncs(interceptor.Funcs{
+					// ResourceVersionExpectations are kept by UID, and the fake client doesn't set one.
+					Create: func(ctx context.Context, cli client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+						obj.SetUID(uuid.NewUUID())
+						return cli.Create(ctx, obj, opts...)
+					},
+					SubResourceUpdate: func(ctx context.Context, cli client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+						statusUpdates++
+						return cli.SubResource(subResource).Update(ctx, obj, opts...)
+					},
+				}).
+				Build()
+			reconciler := &ReconcileCloneSet{
+				Client:            fakeClient,
+				scheme:            testscheme,
+				statusUpdater:     newStatusUpdater(fakeClient),
+				controllerHistory: historyutil.NewHistory(fakeClient),
+				revisionControl:   revisioncontrol.NewRevisionControl(),
+			}
+
+			for i := range tt.syncs {
+				sync := &tt.syncs[i]
+				reconciler.syncControl = sync
+				_, err := reconciler.doReconcile(reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cs)})
+				if !sync.called {
+					t.Fatalf("reconcile %d returned before the sync: %v", i, err)
+				}
+				if failed := sync.scaleErr != nil || sync.updateErr != nil; failed != (err != nil) {
+					t.Fatalf("reconcile %d: expected failure %v, but got %v", i, failed, err)
+				}
+			}
+
+			if err := fakeClient.Get(context.TODO(), client.ObjectKeyFromObject(cs), cs); err != nil {
+				t.Fatalf("get CloneSet failed: %s", err.Error())
+			}
+			var conditions []appsv1beta1.CloneSetConditionType
+			for _, condition := range cs.Status.Conditions {
+				conditions = append(conditions, condition.Type)
+			}
+			if !reflect.DeepEqual(conditions, tt.expected) {
+				t.Fatalf("expected conditions %v, but got %v", tt.expected, conditions)
+			}
+			if statusUpdates != tt.statusUpdates {
+				t.Fatalf("expected %d status updates, but got %d", tt.statusUpdates, statusUpdates)
 			}
 		})
 	}
