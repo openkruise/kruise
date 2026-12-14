@@ -38,18 +38,25 @@ type registry struct {
 }
 
 // Gather returns the wrapped registry's metrics plus the legacy workqueue metrics.
+// A metric that the wrapped registry already serves is not taken from the legacy registry,
+// because a duplicate would fail the whole scrape.
 func (r *registry) Gather() ([]*dto.MetricFamily, error) {
+	families, err := r.RegistererGatherer.Gather()
+	served := make(map[string]bool, len(families))
+	for _, family := range families {
+		served[family.GetName()] = true
+	}
 	return prometheus.Gatherers{
-		r.RegistererGatherer,
-		prometheus.GathererFunc(r.gatherWorkqueue),
+		prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) { return families, err }),
+		prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) { return r.gatherWorkqueue(served) }),
 	}.Gather()
 }
 
-func (r *registry) gatherWorkqueue() ([]*dto.MetricFamily, error) {
+func (r *registry) gatherWorkqueue(served map[string]bool) ([]*dto.MetricFamily, error) {
 	families, err := r.legacy.Gather()
 	var result []*dto.MetricFamily
 	for _, family := range families {
-		if strings.HasPrefix(family.GetName(), metricPrefix) {
+		if strings.HasPrefix(family.GetName(), metricPrefix) && !served[family.GetName()] {
 			result = append(result, family)
 		}
 	}
@@ -57,8 +64,11 @@ func (r *registry) gatherWorkqueue() ([]*dto.MetricFamily, error) {
 }
 
 // Install adds the workqueue metrics to the controller-runtime registry.
-// It must be called before the metrics server starts.
+// It must be called before the metrics server starts. Calling it again has no effect.
 func Install() {
+	if _, ok := ctrlmetrics.Registry.(*registry); ok {
+		return
+	}
 	ctrlmetrics.Registry = &registry{
 		RegistererGatherer: ctrlmetrics.Registry,
 		legacy:             legacyregistry.DefaultGatherer,

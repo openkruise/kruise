@@ -19,6 +19,7 @@ package workqueue
 import (
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/client-go/util/workqueue"
 	_ "k8s.io/component-base/metrics/prometheus/workqueue"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -57,5 +58,29 @@ func TestInstall(t *testing.T) {
 		if !hasMetric(t, name) {
 			t.Errorf("expected %s to be served after Install", name)
 		}
+	}
+
+	// A second call must not add the legacy metrics again, which would fail the gather.
+	Install()
+	hasMetric(t, "workqueue_depth")
+}
+
+func TestInstallKeepsExistingMetric(t *testing.T) {
+	original := ctrlmetrics.Registry
+	defer func() { ctrlmetrics.Registry = original }()
+
+	queue := workqueue.NewTypedRateLimitingQueueWithConfig(
+		workqueue.DefaultTypedControllerRateLimiter[string](),
+		workqueue.TypedRateLimitingQueueConfig[string]{Name: "existing-test"},
+	)
+	defer queue.ShutDown()
+
+	gauge := prometheus.NewGauge(prometheus.GaugeOpts{Name: "workqueue_depth", Help: "already served"})
+	ctrlmetrics.Registry.MustRegister(gauge)
+	defer ctrlmetrics.Registry.Unregister(gauge)
+
+	Install()
+	if !hasMetric(t, "workqueue_depth") {
+		t.Error("expected workqueue_depth to be served once")
 	}
 }
