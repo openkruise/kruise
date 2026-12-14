@@ -155,6 +155,9 @@ func (a *AdvancedStatefulSetAdapter) ApplySubsetTemplate(ud *appsv1beta1.UnitedD
 	set.GenerateName = getSubsetPrefix(ud.Name, subsetName)
 
 	selectors := ud.Spec.Selector.DeepCopy()
+	if selectors.MatchLabels == nil {
+		selectors.MatchLabels = make(map[string]string)
+	}
 	selectors.MatchLabels[appsv1beta1.SubSetNameLabelKey] = subsetName
 
 	if err := controllerutil.SetControllerReference(ud, set, a.Scheme); err != nil {

@@ -17,6 +17,7 @@ limitations under the License.
 package adapter
 
 import (
+	"reflect"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -155,6 +156,38 @@ func TestApplySubsetTemplate(t *testing.T) {
 				appsv1beta1.AnnotationSubsetPatchKey: `{"metadata":{"annotations":{"patched-key":"patched-value"}}}`,
 			}, t)
 			compareMap(getPodAnnotationsFromSubset(subset), map[string]string{"patched-key": "patched-value"}, t)
+
+			t.Run("matchExpressions only", func(t *testing.T) {
+				ud.Spec.Selector = &metav1.LabelSelector{
+					MatchExpressions: []metav1.LabelSelectorRequirement{{
+						Key: "app", Operator: metav1.LabelSelectorOpIn, Values: []string{"demo"},
+					}},
+				}
+				ud.Spec.Topology.Subsets[0].Patch.Raw = []byte(`{"metadata":{"labels":{"app":"demo"}}}`)
+				subset := testCase.adapter.NewResourceObject()
+				if err := testCase.adapter.ApplySubsetTemplate(ud, subsetName, revision, 2, 4, subset); err != nil {
+					t.Fatal(err)
+				}
+				var selector *metav1.LabelSelector
+				switch set := subset.(type) {
+				case *appsv1beta1.StatefulSet:
+					selector = set.Spec.Selector
+				case *appsv1beta1.CloneSet:
+					selector = set.Spec.Selector
+				case *appsv1.Deployment:
+					selector = set.Spec.Selector
+				case *appsv1.StatefulSet:
+					selector = set.Spec.Selector
+				}
+				want := ud.Spec.Selector.DeepCopy()
+				want.MatchLabels = map[string]string{appsv1beta1.SubSetNameLabelKey: subsetName}
+				if !reflect.DeepEqual(selector, want) {
+					t.Errorf("selector = %#v, want %#v", selector, want)
+				}
+				if ud.Spec.Selector.MatchLabels != nil {
+					t.Error("UnitedDeployment selector was modified")
+				}
+			})
 		})
 	}
 }

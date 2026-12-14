@@ -142,6 +142,9 @@ func (a *DeploymentAdapter) ApplySubsetTemplate(ud *beta1.UnitedDeployment, subs
 
 	// Set correct selectors
 	selectors := ud.Spec.Selector.DeepCopy()
+	if selectors.MatchLabels == nil {
+		selectors.MatchLabels = make(map[string]string)
+	}
 	selectors.MatchLabels[beta1.SubSetNameLabelKey] = subsetName
 
 	// Set Deployment object's owner reference to UnitedDeployment object
