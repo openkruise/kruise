@@ -46,6 +46,7 @@ import (
 	clonesetutils "github.com/openkruise/kruise/pkg/controller/cloneset/utils"
 	"github.com/openkruise/kruise/pkg/util"
 	"github.com/openkruise/kruise/pkg/util/expectations"
+	"github.com/openkruise/kruise/pkg/util/lifecycle"
 )
 
 var (
@@ -731,6 +732,49 @@ func TestScale(t *testing.T) {
 			expectedPodsLen:  3,
 			expectedModified: true,
 		},
+		{
+			name: "cloneSet(replicas=3,scaleStrategy.maxUnavailable=1,excludePreparingDelete=true), pod-0 in PreparingDelete with hook released, pods=3",
+			getCloneSets: func() [2]*appsv1beta1.CloneSet {
+				obj := newPreDeleteHookCloneSet(3, true)
+				return [2]*appsv1beta1.CloneSet{obj.DeepCopy(), obj.DeepCopy()}
+			},
+			getRevisions: func() [2]string {
+				return [2]string{"sample-b976d4544", "sample-b976d4544"}
+			},
+			getPods:          newPodsWithReleasedPreparingDelete,
+			expectedPodsLen:  2,
+			expectedModified: true,
+		},
+		{
+			name: "cloneSet(replicas=4,scaleStrategy.maxUnavailable=1,excludePreparingDelete=false), pod-0 in PreparingDelete with hook released, pods=3",
+			getCloneSets: func() [2]*appsv1beta1.CloneSet {
+				obj := newPreDeleteHookCloneSet(4, false)
+				return [2]*appsv1beta1.CloneSet{obj.DeepCopy(), obj.DeepCopy()}
+			},
+			getRevisions: func() [2]string {
+				return [2]string{"sample-b976d4544", "sample-b976d4544"}
+			},
+			getPods:          newPodsWithReleasedPreparingDelete,
+			expectedPodsLen:  2,
+			expectedModified: true,
+		},
+		{
+			name: "cloneSet(replicas=3,scaleStrategy.maxUnavailable=1,excludePreparingDelete=true), pod-0 in PreparingDelete with hook not released, pods=3",
+			getCloneSets: func() [2]*appsv1beta1.CloneSet {
+				obj := newPreDeleteHookCloneSet(3, true)
+				return [2]*appsv1beta1.CloneSet{obj.DeepCopy(), obj.DeepCopy()}
+			},
+			getRevisions: func() [2]string {
+				return [2]string{"sample-b976d4544", "sample-b976d4544"}
+			},
+			getPods: func() []*v1.Pod {
+				pods := newPodsWithReleasedPreparingDelete()
+				pods[0].Labels["example.com/hook"] = "true"
+				return pods
+			},
+			expectedPodsLen:  3,
+			expectedModified: false,
+		},
 	}
 
 	for _, cs := range cases {
@@ -744,8 +788,9 @@ func TestScale(t *testing.T) {
 				}
 			}
 			rControl := &realControl{
-				Client:   fClient,
-				recorder: record.NewFakeRecorder(10),
+				Client:           fClient,
+				lifecycleControl: lifecycle.New(fClient),
+				recorder:         record.NewFakeRecorder(10),
 			}
 			modified, err := rControl.Scale(cs.getCloneSets()[0], cs.getCloneSets()[1], cs.getRevisions()[0], cs.getRevisions()[1], pods, nil)
 			if err != nil {
@@ -770,6 +815,63 @@ func TestScale(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newPreDeleteHookCloneSet(replicas int32, excludePreparingDelete bool) *appsv1beta1.CloneSet {
+	return &appsv1beta1.CloneSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "sample",
+		},
+		Spec: appsv1beta1.CloneSetSpec{
+			Replicas: utilpointer.Int32(replicas),
+			ScaleStrategy: appsv1beta1.CloneSetScaleStrategy{
+				MaxUnavailable:         &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
+				ExcludePreparingDelete: excludePreparingDelete,
+			},
+			Lifecycle: &appspub.Lifecycle{
+				PreDelete: &appspub.LifecycleHook{
+					LabelsHandler: map[string]string{"example.com/hook": "true"},
+				},
+			},
+		},
+	}
+}
+
+// newPodsWithReleasedPreparingDelete returns 3 ready pods. sample-0 was specified to delete,
+// is in PreparingDelete, and its preDelete hook label has already been removed.
+func newPodsWithReleasedPreparingDelete() []*v1.Pod {
+	t := time.Now().Add(-time.Second * 10)
+	obj := &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "sample",
+			Labels: map[string]string{
+				apps.ControllerRevisionHashLabelKey: "sample-b976d4544",
+				appspub.LifecycleStateKey:           string(appspub.LifecycleStateNormal),
+			},
+		},
+		Spec: v1.PodSpec{
+			Containers: []v1.Container{
+				{
+					Name:  "main",
+					Image: "sample:v1",
+				},
+			},
+		},
+		Status: v1.PodStatus{
+			Phase: v1.PodRunning,
+			Conditions: []v1.PodCondition{
+				{
+					Type:               v1.PodReady,
+					Status:             v1.ConditionTrue,
+					LastTransitionTime: metav1.Time{Time: t},
+				},
+			},
+		},
+	}
+	pods := generatePods(obj, 3)
+	pods[0].Labels[appsv1beta1.SpecifiedDeleteKey] = "true"
+	pods[0].Labels[appspub.LifecycleStateKey] = string(appspub.LifecycleStatePreparingDelete)
+	return pods
 }
 
 func generatePods(base *v1.Pod, replicas int) []*v1.Pod {

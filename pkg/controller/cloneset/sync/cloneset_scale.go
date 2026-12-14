@@ -76,7 +76,9 @@ func (r *realControl) Scale(
 	}
 
 	// 3. scale out
-	if diffRes.scaleUpNum > 0 {
+	// Skip it when scaleUpLimit is 0, so that the steps below can still delete pods in PreparingDelete.
+	// Those pods count as unavailable, and deleting them is what frees the limit.
+	if diffRes.scaleUpNum > 0 && diffRes.scaleUpLimit > 0 {
 		// total number of this creation
 		expectedCreations := diffRes.scaleUpLimit
 		// lack number of current version
