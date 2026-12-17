@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	"github.com/openkruise/kruise/apis/apps/pub"
 	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
 	"github.com/openkruise/kruise/pkg/util"
 )
@@ -697,6 +698,33 @@ func TestValidatingPodProbeMarkerFieldPaths(t *testing.T) {
 			getPpm: func() *appsv1alpha1.PodProbeMarker {
 				ppm := ppmDemo.DeepCopy()
 				ppm.Spec.Probes[0].PodConditionType = "#invalid-condition"
+				return ppm
+			},
+			expectedField: "spec.probes[0].podConditionType",
+		},
+		{
+			name: "spec.probes[0].podConditionType k8s native condition",
+			getPpm: func() *appsv1alpha1.PodProbeMarker {
+				ppm := ppmDemo.DeepCopy()
+				ppm.Spec.Probes[0].PodConditionType = string(corev1.PodReady)
+				return ppm
+			},
+			expectedField: "spec.probes[0].podConditionType",
+		},
+		{
+			name: "spec.probes[0].podConditionType kruise readiness gate",
+			getPpm: func() *appsv1alpha1.PodProbeMarker {
+				ppm := ppmDemo.DeepCopy()
+				ppm.Spec.Probes[0].PodConditionType = string(pub.KruisePodReadyConditionType)
+				return ppm
+			},
+			expectedField: "spec.probes[0].podConditionType",
+		},
+		{
+			name: "spec.probes[0].podConditionType in-place update gate",
+			getPpm: func() *appsv1alpha1.PodProbeMarker {
+				ppm := ppmDemo.DeepCopy()
+				ppm.Spec.Probes[0].PodConditionType = string(pub.InPlaceUpdateReady)
 				return ppm
 			},
 			expectedField: "spec.probes[0].podConditionType",
