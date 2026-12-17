@@ -1145,6 +1145,101 @@ func TestValidateVolumeClaimTemplateUpdate(t *testing.T) {
 	}
 }
 
+func TestValidateStatefulSetUpdateKeepsNewSpec(t *testing.T) {
+	oldSts := &appsv1beta1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "sts", Namespace: metav1.NamespaceDefault, ResourceVersion: "1"},
+		Spec: appsv1beta1.StatefulSetSpec{
+			Replicas:             ptr.To[int32](1),
+			RevisionHistoryLimit: ptr.To[int32](5),
+			VolumeClaimUpdateStrategy: appsv1beta1.VolumeClaimUpdateStrategy{
+				Type: appsv1beta1.OnPVCDeleteVolumeClaimUpdateStrategyType,
+			},
+		},
+	}
+	newSts := oldSts.DeepCopy()
+	newSts.Spec.Replicas = ptr.To[int32](2)
+	newSts.Spec.RevisionHistoryLimit = ptr.To[int32](10)
+	newSts.Spec.VolumeClaimUpdateStrategy.Type = appsv1beta1.OnPodRollingUpdateVolumeClaimUpdateStrategyType
+	newSts.Spec.Lifecycle = &appspub.Lifecycle{
+		PreDelete: &appspub.LifecycleHook{FinalizersHandler: []string{"example.com/hook"}},
+	}
+	newSts.Spec.Ordinals = &appsv1beta1.StatefulSetOrdinals{Start: 2}
+	newSts.Spec.ReserveOrdinals = []intstr.IntOrString{intstr.FromInt32(1)}
+	expected := newSts.DeepCopy()
+
+	ValidateStatefulSetUpdate(newSts, oldSts)
+
+	assert.Equal(t, expected.Spec, newSts.Spec, "ValidateStatefulSetUpdate must not change the validated object")
+}
+
+// TestValidateVolumeClaimTemplateUpdateAfterStatefulSetUpdate runs the two
+// validations in the order of the webhook handler, on the same object.
+func TestValidateVolumeClaimTemplateUpdateAfterStatefulSetUpdate(t *testing.T) {
+	allowExpandSC := newFakeStorageClass("allowExpand", true, false)
+	disallowExpandSC := newFakeStorageClass("disallowExpand", false, false)
+	fakeClient := fake.NewClientBuilder().WithScheme(testScheme).WithObjects(allowExpandSC, disallowExpandSC).Build()
+
+	newTemplate := func(scName, size string) []v1.PersistentVolumeClaim {
+		return []v1.PersistentVolumeClaim{
+			{
+				ObjectMeta: metav1.ObjectMeta{Name: "pvc-1"},
+				Spec: v1.PersistentVolumeClaimSpec{
+					StorageClassName: &scName,
+					Resources: v1.VolumeResourceRequirements{
+						Requests: v1.ResourceList{v1.ResourceStorage: resource.MustParse(size)},
+					},
+				},
+			},
+		}
+	}
+	newSts := func(strategy appsv1beta1.VolumeClaimUpdateStrategyType, templates []v1.PersistentVolumeClaim) *appsv1beta1.StatefulSet {
+		return &appsv1beta1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: "sts", Namespace: metav1.NamespaceDefault, ResourceVersion: "1"},
+			Spec: appsv1beta1.StatefulSetSpec{
+				Replicas:                  ptr.To[int32](1),
+				VolumeClaimUpdateStrategy: appsv1beta1.VolumeClaimUpdateStrategy{Type: strategy},
+				VolumeClaimTemplates:      templates,
+			},
+		}
+	}
+
+	tests := []struct {
+		name           string
+		sts            *appsv1beta1.StatefulSet
+		oldSts         *appsv1beta1.StatefulSet
+		expectedErrors bool
+	}{
+		{
+			name: "switch to on pod rolling update and expand on a sc without expansion",
+			sts: newSts(appsv1beta1.OnPodRollingUpdateVolumeClaimUpdateStrategyType,
+				newTemplate(disallowExpandSC.Name, "2Gi")),
+			oldSts: newSts(appsv1beta1.OnPVCDeleteVolumeClaimUpdateStrategyType,
+				newTemplate(disallowExpandSC.Name, "1Gi")),
+			expectedErrors: true,
+		},
+		{
+			name: "switch to on delete and change sc",
+			sts: newSts(appsv1beta1.OnPVCDeleteVolumeClaimUpdateStrategyType,
+				newTemplate(allowExpandSC.Name, "1Gi")),
+			oldSts: newSts(appsv1beta1.OnPodRollingUpdateVolumeClaimUpdateStrategyType,
+				newTemplate(disallowExpandSC.Name, "1Gi")),
+			expectedErrors: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ValidateStatefulSetUpdate(tt.sts, tt.oldSts)
+			errs := ValidateVolumeClaimTemplateUpdate(fakeClient, tt.sts, tt.oldSts)
+			if tt.expectedErrors {
+				assert.NotEmpty(t, errs)
+			} else {
+				assert.Empty(t, errs)
+			}
+		})
+	}
+}
+
 func TestGetDefaultStorageClass(t *testing.T) {
 	// Create StorageClass objects to use in the test.
 	newSCWithCreateTime := func(name string, allowExpansion, isDefault bool, createTime time.Time) *storagev1.StorageClass {

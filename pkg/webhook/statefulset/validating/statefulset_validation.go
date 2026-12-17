@@ -330,12 +330,16 @@ func ValidateStatefulSetUpdate(statefulSet, oldStatefulSet *appsv1beta1.Stateful
 
 	restorePVCTemplate := statefulSet.Spec.VolumeClaimTemplates
 	statefulSet.Spec.VolumeClaimTemplates = oldStatefulSet.Spec.VolumeClaimTemplates
+	restoreVolumeClaimUpdateStrategy := statefulSet.Spec.VolumeClaimUpdateStrategy
 	statefulSet.Spec.VolumeClaimUpdateStrategy = oldStatefulSet.Spec.VolumeClaimUpdateStrategy
 
 	restoreReserveOrdinals := statefulSet.Spec.ReserveOrdinals
 	statefulSet.Spec.ReserveOrdinals = oldStatefulSet.Spec.ReserveOrdinals
+	restoreLifecycle := statefulSet.Spec.Lifecycle
 	statefulSet.Spec.Lifecycle = oldStatefulSet.Spec.Lifecycle
+	restoreRevisionHistoryLimit := statefulSet.Spec.RevisionHistoryLimit
 	statefulSet.Spec.RevisionHistoryLimit = oldStatefulSet.Spec.RevisionHistoryLimit
+	restoreOrdinals := statefulSet.Spec.Ordinals
 	statefulSet.Spec.Ordinals = oldStatefulSet.Spec.Ordinals
 
 	if !apiequality.Semantic.DeepEqual(statefulSet.Spec, oldStatefulSet.Spec) {
@@ -347,6 +351,10 @@ func ValidateStatefulSetUpdate(statefulSet, oldStatefulSet *appsv1beta1.Stateful
 	statefulSet.Spec.ScaleStrategy = restoreScaleStrategy
 	statefulSet.Spec.ReserveOrdinals = restoreReserveOrdinals
 	statefulSet.Spec.VolumeClaimTemplates = restorePVCTemplate
+	statefulSet.Spec.VolumeClaimUpdateStrategy = restoreVolumeClaimUpdateStrategy
+	statefulSet.Spec.Lifecycle = restoreLifecycle
+	statefulSet.Spec.RevisionHistoryLimit = restoreRevisionHistoryLimit
+	statefulSet.Spec.Ordinals = restoreOrdinals
 	statefulSet.Spec.PersistentVolumeClaimRetentionPolicy = restorePersistentVolumeClaimRetentionPolicy
 
 	allErrs = append(allErrs, apivalidation.ValidateNonnegativeField(int64(*statefulSet.Spec.Replicas), field.NewPath("spec", "replicas"))...)
