@@ -44,6 +44,10 @@ func (dsc *ReconcileDaemonSet) createImagePullJobsForInPlaceUpdate(ds *appsv1bet
 		return nil
 	}
 
+	if ds.Spec.UpdateStrategy.Type == appsv1beta1.OnDeleteDaemonSetStrategyType || ds.Spec.UpdateStrategy.RollingUpdate == nil {
+		return nil
+	}
+
 	// ignore if all Pods update in one batch
 	var partition, maxUnavailable int
 	var dsPodsNumber = int(ds.Status.DesiredNumberScheduled)
