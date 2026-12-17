@@ -19,6 +19,7 @@ package daemonset
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"sync"
@@ -30,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/apiserver/pkg/storage/names"
@@ -43,21 +45,26 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/flowcontrol"
+	"k8s.io/component-base/featuregate"
 	"k8s.io/klog/v2"
 	podutil "k8s.io/kubernetes/pkg/api/v1/pod"
 	"k8s.io/kubernetes/pkg/controller"
 	"k8s.io/kubernetes/pkg/controller/daemon/util"
 	"k8s.io/kubernetes/pkg/securitycontext"
 	testingclock "k8s.io/utils/clock/testing"
+	controllerfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/openkruise/kruise/apis"
+	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
 	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 	kruiseclientset "github.com/openkruise/kruise/pkg/client/clientset/versioned"
 	kruisefake "github.com/openkruise/kruise/pkg/client/clientset/versioned/fake"
 	kruiseinformers "github.com/openkruise/kruise/pkg/client/informers/externalversions"
 	kruiseappsinformers "github.com/openkruise/kruise/pkg/client/informers/externalversions/apps/v1beta1"
+	"github.com/openkruise/kruise/pkg/features"
 	kruiseExpectations "github.com/openkruise/kruise/pkg/util/expectations"
+	utilfeature "github.com/openkruise/kruise/pkg/util/feature"
 	"github.com/openkruise/kruise/pkg/util/lifecycle"
 )
 
@@ -369,6 +376,149 @@ func clearExpectations(t *testing.T, manager *daemonSetsController, ds *appsv1be
 	sort.Strings(lines)
 	for _, line := range lines {
 		klog.InfoS(line)
+	}
+}
+
+func TestDaemonSetImagePreDownloadFeatureGate(t *testing.T) {
+	gate := featuregate.NewFeatureGate()
+	if err := gate.Add(utilfeature.DefaultMutableFeatureGate.GetAll()); err != nil {
+		t.Fatal(err)
+	}
+	if gate.Enabled(features.PreDownloadImageForDaemonSetUpdate) {
+		t.Fatal("DaemonSet image pre-download should be disabled by default")
+	}
+	if err := gate.Set("PreDownloadImageForDaemonSetUpdate=true"); err != nil {
+		t.Fatal(err)
+	}
+	if !gate.Enabled(features.PreDownloadImageForDaemonSetUpdate) {
+		t.Fatal("DaemonSet image pre-download should support explicit enablement")
+	}
+}
+
+func TestCreateImagePullJobsForDaemonSetUpdate(t *testing.T) {
+	tests := []struct {
+		name        string
+		strategy    appsv1beta1.DaemonSetUpdateStrategy
+		labels      map[string]string
+		wantJobs    int
+		wantCreated bool
+		wantIgnored bool
+	}{
+		{
+			name:     "OnDelete without RollingUpdate configuration",
+			strategy: appsv1beta1.DaemonSetUpdateStrategy{Type: appsv1beta1.OnDeleteDaemonSetStrategyType},
+		},
+		{
+			name: "OnDelete with RollingUpdate configuration",
+			strategy: appsv1beta1.DaemonSetUpdateStrategy{
+				Type:          appsv1beta1.OnDeleteDaemonSetStrategyType,
+				RollingUpdate: &appsv1beta1.RollingUpdateDaemonSet{},
+			},
+		},
+		{
+			name:     "RollingUpdate without configuration",
+			strategy: appsv1beta1.DaemonSetUpdateStrategy{Type: appsv1beta1.RollingUpdateDaemonSetStrategyType},
+		},
+		{
+			name:        "rolling update creates pre-download job",
+			strategy:    newUpdateUnavailable(intstr.FromInt(1)),
+			wantJobs:    1,
+			wantCreated: true,
+		},
+		{
+			name:        "created revision skips pre-download",
+			strategy:    newUpdateUnavailable(intstr.FromInt(1)),
+			labels:      map[string]string{appsv1alpha1.ImagePreDownloadCreatedKey: "true"},
+			wantCreated: true,
+		},
+		{
+			name:        "ignored revision skips pre-download",
+			strategy:    newUpdateUnavailable(intstr.FromInt(1)),
+			labels:      map[string]string{appsv1alpha1.ImagePreDownloadIgnoredKey: "true"},
+			wantIgnored: true,
+		},
+		{
+			name:        "single batch update skips pre-download",
+			strategy:    newUpdateUnavailable(intstr.FromInt(3)),
+			wantIgnored: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ds := newDaemonSet("predownload-test")
+			ds.Spec.UpdateStrategy = tt.strategy
+			ds.Status.DesiredNumberScheduled = 3
+			ds.Spec.Template.Spec.Containers[0].Name = "main"
+			ds.Spec.Template.Spec.Containers[0].Image = "foo/bar:v2"
+			data, err := json.Marshal(ds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revision := &apps.ControllerRevision{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "predownload-test-revision",
+					Namespace: ds.Namespace,
+					Labels:    tt.labels,
+				},
+				Data: runtime.RawExtension{Raw: data},
+			}
+			fakeClient := controllerfake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(revision).Build()
+			dsc := &ReconcileDaemonSet{
+				Client:        fakeClient,
+				eventRecorder: record.NewFakeRecorder(10),
+			}
+			if err := dsc.createImagePullJobsForInPlaceUpdate(ds, nil, revision); err != nil {
+				t.Fatal(err)
+			}
+			jobs := &appsv1alpha1.ImagePullJobList{}
+			if err := fakeClient.List(context.Background(), jobs); err != nil {
+				t.Fatal(err)
+			}
+			if len(jobs.Items) != tt.wantJobs {
+				t.Fatalf("got %d pre-download jobs, want %d", len(jobs.Items), tt.wantJobs)
+			}
+			if tt.wantJobs > 0 && jobs.Items[0].Spec.Image != "foo/bar:v2" {
+				t.Fatalf("unexpected pre-download image: %s", jobs.Items[0].Spec.Image)
+			}
+			updatedRevision := &apps.ControllerRevision{}
+			if err := fakeClient.Get(context.Background(), types.NamespacedName{Namespace: revision.Namespace, Name: revision.Name}, updatedRevision); err != nil {
+				t.Fatal(err)
+			}
+			_, created := updatedRevision.Labels[appsv1alpha1.ImagePreDownloadCreatedKey]
+			_, ignored := updatedRevision.Labels[appsv1alpha1.ImagePreDownloadIgnoredKey]
+			if created != tt.wantCreated || ignored != tt.wantIgnored {
+				t.Fatalf("got pre-download labels created=%t ignored=%t, want created=%t ignored=%t", created, ignored, tt.wantCreated, tt.wantIgnored)
+			}
+		})
+	}
+}
+
+func TestSyncDaemonSetOnDeleteWithImagePreDownloadEnabled(t *testing.T) {
+	previousDisabled := isPreDownloadDisabled
+	isPreDownloadDisabled = false
+	t.Cleanup(func() { isPreDownloadDisabled = previousDisabled })
+
+	ds := newDaemonSet("ondelete-predownload-test")
+	ds.Status.DesiredNumberScheduled = 1
+	ds.Status.UpdatedNumberScheduled = 0
+	manager, _, _, err := newTestController(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.dsStore.Add(ds); err != nil {
+		t.Fatal(err)
+	}
+	manager.Client = controllerfake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
+	request := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: ds.Namespace, Name: ds.Name}}
+	if err := manager.syncDaemonSet(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &appsv1alpha1.ImagePullJobList{}
+	if err := manager.Client.List(context.Background(), jobs); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Fatalf("OnDelete should not create pre-download jobs, got %d", len(jobs.Items))
 	}
 }
 
