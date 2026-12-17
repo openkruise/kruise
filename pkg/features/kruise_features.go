@@ -161,6 +161,11 @@ const (
 	// node affinity, then the pods on the nodes that have undergone
 	// this reduction will not be counted in the maxUnavailable.
 	DaemonSetPruneIneligibleNodes featuregate.Feature = "DaemonSetPruneIneligibleNodes"
+
+	// TCPSocketPreStopHook enables kruise-daemon to execute TCPSocket preStop hooks when it stops containers,
+	// for example for a ContainerRecreateRequest. The hook succeeds once a TCP connection is established.
+	// Note that kubelet does not execute TCPSocket hooks when it stops containers by itself.
+	TCPSocketPreStopHook featuregate.Feature = "TCPSocketPreStopHook"
 )
 
 var defaultFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
@@ -204,6 +209,7 @@ var defaultFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
 	DefaultHostNetworkHostPortsInPodTemplates: {Default: false, PreRelease: featuregate.Alpha},
 
 	DaemonSetPruneIneligibleNodes: {Default: false, PreRelease: featuregate.Alpha},
+	TCPSocketPreStopHook:          {Default: false, PreRelease: featuregate.Alpha},
 }
 
 func init() {
