@@ -470,7 +470,7 @@ func TestCreateImagePullJobsForDaemonSetUpdate(t *testing.T) {
 			if err := dsc.createImagePullJobsForInPlaceUpdate(ds, nil, revision); err != nil {
 				t.Fatal(err)
 			}
-			jobs := &appsv1alpha1.ImagePullJobList{}
+			jobs := &appsv1beta1.ImagePullJobList{}
 			if err := fakeClient.List(context.Background(), jobs); err != nil {
 				t.Fatal(err)
 			}
@@ -513,7 +513,7 @@ func TestSyncDaemonSetOnDeleteWithImagePreDownloadEnabled(t *testing.T) {
 	if err := manager.syncDaemonSet(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
-	jobs := &appsv1alpha1.ImagePullJobList{}
+	jobs := &appsv1beta1.ImagePullJobList{}
 	if err := manager.Client.List(context.Background(), jobs); err != nil {
 		t.Fatal(err)
 	}
