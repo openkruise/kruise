@@ -242,6 +242,9 @@ var _ = ginkgo.Describe("ContainerRecreateRequest", ginkgo.Label("ContainerRecre
 				gomega.Expect(sidecarContainerStatus.RestartCount).Should(gomega.Equal(int32(1)))
 
 				ginkgo.By("Check Pod sidecar container recreated not waiting for app container ready")
+				pod = tester.WaitForLastTermination(pod.Name, "app", "sidecar")
+				appContainerStatus = util.GetContainerStatus("app", pod)
+				sidecarContainerStatus = util.GetContainerStatus("sidecar", pod)
 				interval := sidecarContainerStatus.LastTerminationState.Terminated.FinishedAt.Sub(appContainerStatus.LastTerminationState.Terminated.FinishedAt.Time)
 				gomega.Expect(interval < 3*time.Second).Should(gomega.Equal(true))
 			}
@@ -296,7 +299,9 @@ var _ = ginkgo.Describe("ContainerRecreateRequest", ginkgo.Label("ContainerRecre
 				gomega.Expect(sidecarContainerStatus.RestartCount).Should(gomega.Equal(int32(1)))
 
 				ginkgo.By("Check Pod sidecar container recreated after app container ready")
-				gomega.Expect(sidecarContainerStatus.LastTerminationState.Terminated).ShouldNot(gomega.BeNil())
+				pod = tester.WaitForLastTermination(pod.Name, "app", "sidecar")
+				appContainerStatus = util.GetContainerStatus("app", pod)
+				sidecarContainerStatus = util.GetContainerStatus("sidecar", pod)
 				interval := sidecarContainerStatus.LastTerminationState.Terminated.FinishedAt.Sub(appContainerStatus.LastTerminationState.Terminated.FinishedAt.Time)
 				gomega.Expect(interval >= 5*time.Second).Should(gomega.Equal(true))
 			}
@@ -372,8 +377,9 @@ var _ = ginkgo.Describe("ContainerRecreateRequest", ginkgo.Label("ContainerRecre
 				sidecarContainerStatus := util.GetContainerStatus("sidecar", pod)
 				gomega.Expect(appContainerStatus.RestartCount).Should(gomega.Equal(int32(1)))
 				gomega.Expect(sidecarContainerStatus.RestartCount).Should(gomega.Equal(int32(1)))
-				gomega.Expect(sidecarContainerStatus.LastTerminationState.Terminated).ShouldNot(gomega.BeNil())
 				ginkgo.By("Check Pod app container stopped after preStop")
+				pod = tester.WaitForLastTermination(pod.Name, "sidecar")
+				sidecarContainerStatus = util.GetContainerStatus("sidecar", pod)
 				interval := sidecarContainerStatus.LastTerminationState.Terminated.FinishedAt.Sub(crr.CreationTimestamp.Time)
 				gomega.Expect(interval >= 8*time.Second).Should(gomega.Equal(true))
 			}
@@ -496,6 +502,7 @@ var _ = ginkgo.Describe("ContainerRecreateRequest", ginkgo.Label("ContainerRecre
 				}, 10*time.Second, time.Second).Should(gomega.Equal(true))
 
 				ginkgo.By("Check the app container stopped before preStop finished")
+				pod = tester.WaitForLastTermination(pod.Name, "app")
 				interval := util.GetContainerStatus("app", pod).LastTerminationState.Terminated.FinishedAt.Sub(crr.CreationTimestamp.Time)
 				gomega.Expect(interval < 8*time.Second).Should(gomega.Equal(true))
 			}

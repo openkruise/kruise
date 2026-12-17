@@ -246,11 +246,9 @@ var _ = ginkgo.Describe("ContainerRecreateRequest", ginkgo.Label("ContainerRecre
 			}))
 
 			ginkgo.By("Check sidecar recreated after app was ready")
-			pod, err = tester.GetPod(pod.Name)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			pod = tester.WaitForLastTermination(pod.Name, "app", "sidecar")
 			appCS := util.GetContainerStatus("app", pod)
 			sidecarCS := util.GetContainerStatus("sidecar", pod)
-			gomega.Expect(sidecarCS.LastTerminationState.Terminated).ShouldNot(gomega.BeNil())
 			interval := sidecarCS.LastTerminationState.Terminated.FinishedAt.Sub(appCS.LastTerminationState.Terminated.FinishedAt.Time)
 			gomega.Expect(interval >= 5*time.Second).Should(gomega.Equal(true))
 		})
