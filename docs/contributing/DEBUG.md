@@ -42,7 +42,7 @@ The deployment can be done by following steps.
 - Prerequisites: prepare a `kruise` repository in an image registry, it can be [docker hub](https://hub.docker.com/) or your private hub.
 - step 1: `export IMG=<image_name>` to specify the target image name. e.g., `export IMG=$DOCKERID/kruise:test`;
 - step 2: `make docker-build` to build the image locally and `make docker-push` to push the image to registry;
-- step 3: `export KUBECONFIG=<your_k8s_config>` to specify the k8s cluster config. e.g., `export KUBECONFIG=$~/.kube/config`;
+- step 3: `export KUBECONFIG=<your_k8s_config>` to specify the k8s cluster config. e.g., `export KUBECONFIG=~/.kube/config`;
 - step 4:
   - 4.1: `make deploy` to deploy Kruise to the k8s cluster with the `IMG` you have packaged, if the cluster has not installed Kruise or has installed via `make deploy`;
   - 4.2: if the cluster has installed Kruise via helm chart, we suggest you just update your `IMG` into it with `kubectl set image -n kruise-system deployment kruise-controller-manager manager=${IMG}`;
@@ -57,7 +57,7 @@ You can perform manual tests and use `kubectl logs -n kruise-system <kruise-cont
 Kubebuilder default `make run` does not work for webhooks since its scaffolding code starts webhook server
 using kubernetes service and the service usually does not work in local dev environment.
 
-We workarounds this problem by allowing to start webbook server in local host directly.
+We work around this problem by allowing to start webhook server in local host directly.
 With this fix, one can start/debug kruise-manager process locally
 which connects to a local or remote Kubernetes cluster. Several extra steps are needed to make it work:
 
