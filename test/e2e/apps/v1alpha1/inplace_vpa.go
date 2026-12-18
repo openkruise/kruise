@@ -917,7 +917,9 @@ func testUpdateResource(tester *v1alpha1.CloneSetTester, fn func(pod *v1.PodTemp
 			for _, pod := range pods {
 				revision := pod.Labels[apps.ControllerRevisionHashLabelKey]
 				if strings.Contains(updatedVersion, revision) {
-					if pod.Status.Resize == v1.PodResizeStatusInfeasible {
+					// Since k8s 1.34 an oversized resize is reported as Deferred
+					// (retryable) instead of Infeasible; both mean it was not applied.
+					if pod.Status.Resize == v1.PodResizeStatusInfeasible || pod.Status.Resize == v1.PodResizeStatusDeferred {
 						return 1
 					}
 				}
