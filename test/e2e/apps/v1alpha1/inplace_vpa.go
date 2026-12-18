@@ -1269,8 +1269,10 @@ func testWithResizePolicy(resizePolicy []v1.ContainerResizePolicy) {
 			// fix https://github.com/openkruise/kruise/issues/1925
 			t = nginxContainerStatus.State.Running.StartedAt.Time
 		}
-		gomega.Expect(t.After(redisContainerStatus.State.Running.StartedAt.Time.Add(time.Second*10))).
-			Should(gomega.Equal(true), fmt.Sprintf("nginx finish at %v is not after redis start %v + 10s",
+		// Container timestamps are truncated to seconds, so allow equality at
+		// the 10s boundary rather than requiring a strictly later finish time.
+		gomega.Expect(t.Before(redisContainerStatus.State.Running.StartedAt.Time.Add(time.Second*10))).
+			Should(gomega.Equal(false), fmt.Sprintf("nginx finish at %v is before redis start %v + 10s",
 				nginxContainerStatus.LastTerminationState.Terminated.FinishedAt,
 				redisContainerStatus.State.Running.StartedAt))
 
