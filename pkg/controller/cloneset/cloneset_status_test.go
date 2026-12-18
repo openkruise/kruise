@@ -1395,7 +1395,7 @@ func TestSyncProgressingStatus(t *testing.T) {
 	}
 }
 
-func TestHasProgressingConditionChanged(t *testing.T) {
+func TestHasConditionChanged(t *testing.T) {
 	now := time.Now()
 	oldCond := &appsv1beta1.CloneSetCondition{
 		Type:               appsv1beta1.CloneSetConditionTypeProgressing,
@@ -1499,8 +1499,8 @@ func TestHasProgressingConditionChanged(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hasProgressingConditionChanged(tt.oldStatus, tt.newStatus); got != tt.expectedResult {
-				t.Errorf("hasProgressingConditionChanged() = %v, want %v", got, tt.expectedResult)
+			if got := hasConditionChanged(tt.oldStatus, tt.newStatus, appsv1beta1.CloneSetConditionTypeProgressing); got != tt.expectedResult {
+				t.Errorf("hasConditionChanged() = %v, want %v", got, tt.expectedResult)
 			}
 		})
 	}
