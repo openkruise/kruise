@@ -177,6 +177,27 @@ func TestHandleV1beta1CreateRejectsInvalidNamespaceName(t *testing.T) {
 
 	require.False(t, resp.Allowed)
 	require.Equal(t, int32(http.StatusUnprocessableEntity), resp.Result.Code)
+	require.Contains(t, resp.Result.Message, "spec.targets.includedNamespaces.list[0].name")
+}
+
+func TestHandleV1beta1CreateRejectsInvalidExcludedNamespaceName(t *testing.T) {
+	h := newHandlerForTest()
+	rd := newValidV1beta1RD()
+	rd.Spec.Targets.ExcludedNamespaces.List = []appsv1beta1.ResourceDistributionNamespace{{Name: "INVALID_NAME"}}
+	raw, err := json.Marshal(rd)
+	require.NoError(t, err)
+
+	resp := h.Handle(context.Background(), admission.Request{
+		AdmissionRequest: admissionv1.AdmissionRequest{
+			Operation: admissionv1.Create,
+			Resource:  metav1.GroupVersionResource{Group: appsv1beta1.GroupVersion.Group, Version: appsv1beta1.GroupVersion.Version, Resource: "resourcedistributions"},
+			Object:    runtime.RawExtension{Raw: raw},
+		},
+	})
+
+	require.False(t, resp.Allowed)
+	require.Equal(t, int32(http.StatusUnprocessableEntity), resp.Result.Code)
+	require.Contains(t, resp.Result.Message, "spec.targets.excludedNamespaces.list[0].name")
 }
 
 func TestHandleV1beta1CreateRejectsConflictingNamespaces(t *testing.T) {
