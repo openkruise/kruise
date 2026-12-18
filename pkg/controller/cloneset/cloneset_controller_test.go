@@ -619,6 +619,66 @@ func TestReconcile(t *testing.T) {
 	testUpdateVolumeClaimTemplates2(t, g, instance)
 }
 
+func TestDeleteTerminalPods(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		enabled      bool
+		updatedReady int32
+		shouldDelete bool
+	}{
+		{name: "disabled by default", updatedReady: 1},
+		{name: "leave pods while a replacement is unready", enabled: true},
+		{name: "delete only owned terminal pods after the rollout", enabled: true, updatedReady: 1, shouldDelete: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer utilfeature.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CloneSetDeleteTerminalPods, tc.enabled)()
+			set := &appsv1beta1.CloneSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-gc", Namespace: "default", UID: "cloneset-uid"},
+				Spec:       appsv1beta1.CloneSetSpec{Replicas: getInt32(1)},
+			}
+			pods := []*v1.Pod{}
+			for _, input := range []struct {
+				name  string
+				phase v1.PodPhase
+				owned bool
+			}{
+				{name: "failed", phase: v1.PodFailed, owned: true},
+				{name: "succeeded", phase: v1.PodSucceeded, owned: true},
+				{name: "active", phase: v1.PodRunning, owned: true},
+				{name: "unowned", phase: v1.PodFailed},
+			} {
+				pod := &v1.Pod{
+					ObjectMeta: metav1.ObjectMeta{Name: input.name, Namespace: set.Namespace, UID: types.UID(input.name), ResourceVersion: "1"},
+					Status:     v1.PodStatus{Phase: input.phase},
+				}
+				if input.owned {
+					pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(set, schema.GroupVersionKind{Kind: "CloneSet"})}
+				}
+				pods = append(pods, pod)
+			}
+			builder := fake.NewClientBuilder().WithScheme(testscheme)
+			for _, pod := range pods {
+				builder.WithObjects(pod)
+			}
+			r := &ReconcileCloneSet{Client: builder.Build()}
+			status := &appsv1beta1.CloneSetStatus{Replicas: 1, UpdatedReadyReplicas: tc.updatedReady}
+			if err := r.deleteTerminalPods(set, status, pods); err != nil {
+				t.Fatal(err)
+			}
+			for _, pod := range pods {
+				err := r.Get(context.Background(), client.ObjectKeyFromObject(pod), &v1.Pod{})
+				if tc.shouldDelete && (pod.Name == "failed" || pod.Name == "succeeded") {
+					if !apierrors.IsNotFound(err) {
+						t.Errorf("expected %s to be deleted, got %v", pod.Name, err)
+					}
+				} else if err != nil {
+					t.Errorf("expected %s to remain: %v", pod.Name, err)
+				}
+			}
+		})
+	}
+}
+
 func TestClaimPods(t *testing.T) {
 	g := gomega.NewGomegaWithT(t)
 
