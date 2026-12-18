@@ -564,6 +564,111 @@ func TestProposalScenarios(t *testing.T) {
 	}
 }
 
+// TestMilliRounding makes sure that the binary floating point error of an
+// intermediate result does not drop a milli-unit from the final Quantity,
+// e.g. 100*0.29 is 28.999999999999996 in float64 but has to end up as 29m.
+func TestMilliRounding(t *testing.T) {
+	tests := []struct {
+		name      string
+		expr      string
+		variables map[string]*Value
+		expected  string
+	}{
+		{
+			name: "quantity multiplied by percent",
+			expr: "cpu * 29%",
+			variables: map[string]*Value{
+				"cpu": {IsQuantity: true, Quantity: resource.MustParse("100m")},
+			},
+			expected: "29m",
+		},
+		{
+			name: "percent multiplied by quantity",
+			expr: "115% * cpu",
+			variables: map[string]*Value{
+				"cpu": {IsQuantity: true, Quantity: resource.MustParse("100m")},
+			},
+			expected: "115m",
+		},
+		{
+			name: "memory multiplied by percent stays a whole number of bytes",
+			expr: "memory * 29%",
+			variables: map[string]*Value{
+				"memory": {IsQuantity: true, Quantity: resource.MustParse("100Mi")},
+			},
+			expected: "29Mi",
+		},
+		{
+			name: "max of memory percent and a floor",
+			expr: "max(memory * 57%, 50Mi)",
+			variables: map[string]*Value{
+				"memory": {IsQuantity: true, Quantity: resource.MustParse("200Mi")},
+			},
+			expected: "114Mi",
+		},
+		{
+			name: "quantity divided by number",
+			expr: "cpu / 0.56",
+			variables: map[string]*Value{
+				"cpu": {IsQuantity: true, Quantity: resource.MustParse("700m")},
+			},
+			expected: "1250m",
+		},
+		{
+			name: "number added to quantity",
+			expr: "cpu + 1.001",
+			variables: map[string]*Value{
+				"cpu": {IsQuantity: true, Quantity: resource.MustParse("1")},
+			},
+			expected: "2001m",
+		},
+		{
+			name: "max of quantity and number",
+			expr: "max(cpu, 1.001)",
+			variables: map[string]*Value{
+				"cpu": {IsQuantity: true, Quantity: resource.MustParse("1")},
+			},
+			expected: "1001m",
+		},
+		{
+			name: "max of number and quantity",
+			expr: "max(1.001, cpu)",
+			variables: map[string]*Value{
+				"cpu": {IsQuantity: true, Quantity: resource.MustParse("1")},
+			},
+			expected: "1001m",
+		},
+		{
+			name: "min of quantity and number",
+			expr: "min(cpu, 1.001)",
+			variables: map[string]*Value{
+				"cpu": {IsQuantity: true, Quantity: resource.MustParse("2")},
+			},
+			expected: "1001m",
+		},
+		{
+			name: "min of number and quantity",
+			expr: "min(1.001, cpu)",
+			variables: map[string]*Value{
+				"cpu": {IsQuantity: true, Quantity: resource.MustParse("2")},
+			},
+			expected: "1001m",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := ParseWithVariables(tt.expr, tt.variables)
+			if err != nil {
+				t.Fatalf("ParseWithVariables(%q) unexpected error: %v", tt.expr, err)
+			}
+			if got := result.GetResult().String(); got != tt.expected {
+				t.Errorf("ParseWithVariables(%q) = %v, want %v", tt.expr, got, tt.expected)
+			}
+		})
+	}
+}
+
 func TestSetVariables(t *testing.T) {
 	calc := NewCalculator()
 

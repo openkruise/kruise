@@ -34,7 +34,7 @@ func (c *Calculator) toQuantity(v *Value) *resource.Quantity {
 		return &q
 	}
 	// Convert number to Quantity, preserving decimal precision
-	return resource.NewMilliQuantity(int64(v.Number * 1000), resource.DecimalSI)
+	return resource.NewMilliQuantity(roundToInt64(v.Number * 1000), resource.DecimalSI)
 }
 
 // add performs addition operation
@@ -86,13 +86,13 @@ func (c *Calculator) mul(left, right *Value) *Value {
 	if left.IsQuantity {
 		// left is Quantity, right is number
 		result := left.Quantity.DeepCopy()
-		result.SetMilli(int64(float64(left.Quantity.MilliValue()) * right.Number))
+		result.SetMilli(roundToInt64(float64(left.Quantity.MilliValue()) * right.Number))
 		return &Value{IsQuantity: true, Quantity: result}
 	}
 	if right.IsQuantity {
 		// right is Quantity, left is number
 		result := right.Quantity.DeepCopy()
-		result.SetMilli(int64(float64(right.Quantity.MilliValue()) * left.Number))
+		result.SetMilli(roundToInt64(float64(right.Quantity.MilliValue()) * left.Number))
 		return &Value{IsQuantity: true, Quantity: result}
 	}
 	// Both are numbers
@@ -116,7 +116,7 @@ func (c *Calculator) div(left, right *Value) *Value {
 			return nil
 		}
 		result := left.Quantity.DeepCopy()
-		result.SetMilli(int64(float64(left.Quantity.MilliValue()) / right.Number))
+		result.SetMilli(roundToInt64(float64(left.Quantity.MilliValue()) / right.Number))
 		return &Value{IsQuantity: true, Quantity: result}
 	}
 	// Both are numbers
@@ -168,7 +168,7 @@ func (c *Calculator) maxFunc(args []*Value) *Value {
 	if left.IsQuantity {
 		// Left is Quantity, right is number
 		leftQ := left.Quantity.DeepCopy()
-		rightQ := *resource.NewMilliQuantity(int64(right.Number * 1000), resource.DecimalSI)
+		rightQ := *resource.NewMilliQuantity(roundToInt64(right.Number * 1000), resource.DecimalSI)
 		cmp := leftQ.Cmp(rightQ)
 		if cmp >= 0 {
 			return &Value{IsQuantity: true, Quantity: left.Quantity}
@@ -178,7 +178,7 @@ func (c *Calculator) maxFunc(args []*Value) *Value {
 
 	if right.IsQuantity {
 		// Right is Quantity, left is number
-		leftQ := *resource.NewMilliQuantity(int64(left.Number * 1000), resource.DecimalSI)
+		leftQ := *resource.NewMilliQuantity(roundToInt64(left.Number * 1000), resource.DecimalSI)
 		rightQ := right.Quantity.DeepCopy()
 		cmp := leftQ.Cmp(rightQ)
 		if cmp >= 0 {
@@ -217,7 +217,7 @@ func (c *Calculator) minFunc(args []*Value) *Value {
 	
 	if left.IsQuantity {
 		// Left is Quantity, right is number
-		rightQ := *resource.NewMilliQuantity(int64(right.Number * 1000), resource.DecimalSI)
+		rightQ := *resource.NewMilliQuantity(roundToInt64(right.Number * 1000), resource.DecimalSI)
 		cmp := left.Quantity.Cmp(rightQ)
 		if cmp <= 0 {
 			return &Value{IsQuantity: true, Quantity: left.Quantity}
@@ -227,7 +227,7 @@ func (c *Calculator) minFunc(args []*Value) *Value {
 
 	if right.IsQuantity {
 		// Right is Quantity, left is number
-		leftQ := *resource.NewMilliQuantity(int64(left.Number * 1000), resource.DecimalSI)
+		leftQ := *resource.NewMilliQuantity(roundToInt64(left.Number * 1000), resource.DecimalSI)
 		cmp := leftQ.Cmp(right.Quantity)
 		if cmp <= 0 {
 			return &Value{IsQuantity: true, Quantity: leftQ}
