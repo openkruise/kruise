@@ -861,6 +861,19 @@ func waitCloneSetUpdatedAndReady(tester *v1alpha1.CloneSetTester, cs *appsv1alph
 	}, &a, &b, &c)
 }
 
+func isKubernetesVersionAtLeast134(c clientset.Interface) bool {
+	v, err := c.Discovery().ServerVersion()
+	if err != nil {
+		apps2.Logf("Failed to discovery server version: %v", err)
+		return false
+	}
+	minor, err := strconv.Atoi(v.Minor)
+	if err != nil {
+		return false
+	}
+	return minor >= 34
+}
+
 func testUpdateResource(tester *v1alpha1.CloneSetTester, fn func(pod *v1.PodTemplateSpec), resizePolicy []v1.ContainerResizePolicy, injectFailedResource bool) {
 	var err error
 	randStr := rand.String(10)
@@ -903,6 +916,12 @@ func testUpdateResource(tester *v1alpha1.CloneSetTester, fn func(pod *v1.PodTemp
 		ginkgo.By("Update with large resource")
 		updateClone(tester, fn, cs, true)
 
+		// Since k8s 1.34 the API server rejects an oversized resize patch at
+		// admission ("node didn't have enough allocatable resources"), so the
+		// pod is never updated to the new revision. On older versions the patch
+		// is accepted and the kubelet reports the resize as Infeasible/Deferred.
+		resizeRejectedAtAdmission := isKubernetesVersionAtLeast134(tester.ClientSet())
+
 		ginkgo.By("Wait for one pods updated and rejected")
 		gomega.Eventually(func() int32 {
 			cs, err = tester.GetCloneSet(cs.Name)
@@ -917,12 +936,19 @@ func testUpdateResource(tester *v1alpha1.CloneSetTester, fn func(pod *v1.PodTemp
 			for _, pod := range pods {
 				revision := pod.Labels[apps.ControllerRevisionHashLabelKey]
 				if strings.Contains(updatedVersion, revision) {
-					// Since k8s 1.34 an oversized resize is reported as Deferred
-					// (retryable) instead of Infeasible; both mean it was not applied.
+					// An oversized resize is reported as Infeasible or Deferred
+					// (retryable); both mean it was not applied.
 					if pod.Status.Resize == v1.PodResizeStatusInfeasible || pod.Status.Resize == v1.PodResizeStatusDeferred {
 						return 1
 					}
 				}
+			}
+
+			// On k8s >= 1.34 the resize is rejected at admission, so the pod
+			// stays at the old revision and no replica reaches the new revision
+			// after the controller has observed the update.
+			if resizeRejectedAtAdmission && cs.Status.ObservedGeneration == cs.Generation && cs.Status.UpdatedReplicas == 0 {
+				return 1
 			}
 
 			SkipTestWhenCgroupError(pods[0])
