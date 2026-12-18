@@ -111,8 +111,8 @@ func (in *ImageListPullJob) DeepCopyInto(out *ImageListPullJob) {
 	*out = *in
 	out.TypeMeta = in.TypeMeta
 	in.ObjectMeta.DeepCopyInto(&out.ObjectMeta)
-	out.Spec = in.Spec
-	out.Status = in.Status
+	in.Spec.DeepCopyInto(&out.Spec)
+	in.Status.DeepCopyInto(&out.Status)
 }
 
 func (in *ImageListPullJob) DeepCopy() *ImageListPullJob {
@@ -138,7 +138,9 @@ func (in *ImageListPullJobList) DeepCopyInto(out *ImageListPullJobList) {
 	if in.Items != nil {
 		in, out := &in.Items, &out.Items
 		*out = make([]ImageListPullJob, len(*in))
-		copy(*out, *in)
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
 	}
 }
 
