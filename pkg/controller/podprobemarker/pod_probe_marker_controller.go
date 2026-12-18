@@ -441,7 +441,7 @@ func (r *ReconcilePodProbeMarker) getMatchingPods(ppm *appsv1alpha1.PodProbeMark
 	// DisableDeepCopy:true, indicates must be deep copy before update pod objection
 	listOpts := &client.ListOptions{LabelSelector: selector, Namespace: ppm.Namespace}
 	podList := &corev1.PodList{}
-	if listErr := r.Client.List(context.TODO(), podList, listOpts, utilclient.DisableDeepCopy); listErr != nil {
+	if err = r.Client.List(context.TODO(), podList, listOpts, utilclient.DisableDeepCopy); err != nil {
 		return nil, nil, err
 	}
 	normalPods := make([]*corev1.Pod, 0, len(podList.Items))
