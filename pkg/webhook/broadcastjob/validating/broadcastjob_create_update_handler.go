@@ -110,7 +110,7 @@ func validateBroadcastJobSpec(spec *appsv1beta1.BroadcastJobSpec, fldPath *field
 				fmt.Sprintf("\"%s\" and \"%s\" are not allowed to preset in pod labels", broadcastjob.JobNameLabelKey, broadcastjob.ControllerUIDLabelKey)))
 		}
 	}
-	return append(allErrs, corevalidation.ValidatePodTemplateSpec(coreTemplate, fldPath.Child("template"), webhookutil.DefaultPodValidationOptions)...)
+	return append(allErrs, corevalidation.ValidatePodTemplateSpec(coreTemplate, fldPath.Child("template"), webhookutil.DefaultPodValidationOptions())...)
 }
 
 func validateBroadcastJobName(name string, prefix bool) (allErrs []string) {

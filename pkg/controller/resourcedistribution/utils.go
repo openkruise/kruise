@@ -229,7 +229,9 @@ func makeResourceObject(distributor *appsv1beta1.ResourceDistribution, namespace
 	newResource.SetNamespace(namespace)
 
 	// 2. set ownerReference for cascading deletion
-	controllerRef := *metav1.NewControllerRef(distributor, distributor.GroupVersionKind())
+	// Use the explicit GVK: clients strip TypeMeta on decode, so
+	// distributor.GroupVersionKind() would be empty here.
+	controllerRef := *metav1.NewControllerRef(distributor, controllerKind)
 	found := false
 	owners := newResource.GetOwnerReferences()
 	for i := range owners {

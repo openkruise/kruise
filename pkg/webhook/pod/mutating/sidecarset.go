@@ -201,7 +201,7 @@ func (h *PodCreateHandler) getSuitableRevisionSidecarSet(sidecarSet *appsv1beta1
 		}
 
 		hc := sidecarcontrol.NewHistoryControl(h.Client)
-		revisions, err := history.NewHistory(h.Client).ListControllerRevisions(sidecarcontrol.MockSidecarSetForRevision(sidecarSet), hc.GetRevisionSelector(sidecarSet))
+		revisions, err := history.NewHistory(h.Client).ListControllerRevisions(sidecarcontrol.MockSidecarSetForRevision(sidecarSet), appsv1beta1.SchemeGroupVersion.WithKind("SidecarSet"), hc.GetRevisionSelector(sidecarSet))
 		if err != nil {
 			klog.ErrorS(err, "Failed to list history controllerRevisions", "name", sidecarSet.Name)
 			return nil, err

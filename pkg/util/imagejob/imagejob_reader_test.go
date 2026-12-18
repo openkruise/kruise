@@ -27,6 +27,7 @@ import (
 	"github.com/onsi/gomega"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -50,6 +51,11 @@ func TestMain(m *testing.M) {
 	runtime.GOMAXPROCS(4)
 	t := &envtest.Environment{
 		CRDDirectoryPaths: []string{filepath.Join("..", "..", "..", "config", "crd", "bases")},
+		// Use an empty scheme for CRD installation so envtest does not inject a
+		// conversion webhook for Hub/Spoke types: no conversion server runs in
+		// this suite, and k8s 1.36 hard-fails reads of non-storage CRD versions
+		// when the webhook is unreachable (1.32 silently returned empty lists).
+		CRDInstallOptions: envtest.CRDInstallOptions{Scheme: k8sruntime.NewScheme()},
 	}
 	utilruntime.Must(apis.AddToScheme(clientgoscheme.Scheme))
 

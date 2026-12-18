@@ -51,12 +51,30 @@ func NewVolumeClaimTemplatesHasher() VolumeClaimTemplatesHasher {
 	return &volumeClaimTemplatesHasher{}
 }
 
+// pvcHashStructure mirrors the JSON layout that v1.PersistentVolumeClaim had
+// before k8s.io/apimachinery v0.36 started omitting a zero creationTimestamp.
+// The hash is persisted in revision annotations and compared across kruise
+// versions, so its serialized form must stay byte-for-byte stable regardless
+// of serialization changes in the upstream API types.
+type pvcHashStructure struct {
+	ObjectMeta pvcHashMeta                    `json:"metadata,omitempty"`
+	Spec       v1.PersistentVolumeClaimSpec   `json:"spec,omitempty"`
+	Status     v1.PersistentVolumeClaimStatus `json:"status,omitempty"`
+}
+
+type pvcHashMeta struct {
+	Name string `json:"name,omitempty"`
+	// A nil pointer marshals to null and is never omitted, reproducing the
+	// legacy "creationTimestamp":null output.
+	CreationTimestamp *metav1.Time `json:"creationTimestamp"`
+}
+
 func (h *volumeClaimTemplatesHasher) getExpectHash(templates []v1.PersistentVolumeClaim) uint64 {
-	var pvcs []v1.PersistentVolumeClaim
+	var pvcs []pvcHashStructure
 	for i := range templates {
 
-		pvcs = append(pvcs, v1.PersistentVolumeClaim{
-			ObjectMeta: metav1.ObjectMeta{
+		pvcs = append(pvcs, pvcHashStructure{
+			ObjectMeta: pvcHashMeta{
 				Name: templates[i].Name,
 			},
 			Spec: templates[i].Spec,
@@ -64,12 +82,12 @@ func (h *volumeClaimTemplatesHasher) getExpectHash(templates []v1.PersistentVolu
 	}
 
 	sort.SliceStable(pvcs, func(i, j int) bool {
-		return pvcs[i].Name < pvcs[j].Name
+		return pvcs[i].ObjectMeta.Name < pvcs[j].ObjectMeta.Name
 	})
 	return hashVolumeClaimTemplate(pvcs)
 }
 
-func hashVolumeClaimTemplate(templates []v1.PersistentVolumeClaim) uint64 {
+func hashVolumeClaimTemplate(templates []pvcHashStructure) uint64 {
 	hash := fnv.New32a()
 	envsJSON, _ := json.Marshal(templates)
 	hashutil.DeepHashObject(hash, envsJSON)

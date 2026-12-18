@@ -23,10 +23,10 @@ import (
 
 var (
 	// WebserverImage is the fully qualified URI to the Httpd image
-	WebserverImage = imageutils.GetE2EImage(imageutils.Httpd)
+	WebserverImage = HttpdConfig.GetE2EImage()
 
 	// NewWebserverImage is the fully qualified URI to the HttpdNew image
-	NewWebserverImage = imageutils.GetE2EImage(imageutils.HttpdNew)
+	NewWebserverImage = HttpdNewConfig.GetE2EImage()
 
 	// AgnhostImage is the fully qualified URI to the Agnhost image
 	AgnhostImage = imageutils.GetE2EImage(imageutils.Agnhost)
@@ -44,5 +44,21 @@ var (
 	InvalidImage = imageutils.GetE2EImage(imageutils.InvalidRegistryImage)
 
 	// RedisImage is the fully qualified URI to the Redis image
-	RedisImage = imageutils.GetE2EImage(imageutils.Redis)
+	RedisImage = RedisConfig.GetE2EImage()
 )
+
+// Httpd, HttpdNew and Redis were removed from k8s.io/kubernetes/test/utils/image
+// in v1.36; keep the historical e2e image coordinates locally, based on the
+// registry of the current e2e images.
+var (
+	HttpdConfig    = legacyImageConfig("httpd", "2.4.38-4")
+	HttpdNewConfig = legacyImageConfig("httpd", "2.4.39-4")
+	RedisConfig    = legacyImageConfig("redis", "5.0.5-3")
+)
+
+func legacyImageConfig(name, version string) imageutils.Config {
+	c := imageutils.GetConfig(imageutils.Agnhost)
+	c.SetName(name)
+	c.SetVersion(version)
+	return c
+}

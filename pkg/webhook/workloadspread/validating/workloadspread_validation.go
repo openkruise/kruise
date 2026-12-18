@@ -291,7 +291,7 @@ func validateWorkloadSpreadSubsets(ws *appsv1beta1.WorkloadSpread, subsets []app
 					coreTolerations = append(coreTolerations, *coreToleration)
 				}
 			}
-			allErrs = append(allErrs, corevalidation.ValidateTolerations(coreTolerations, fldPath.Index(i).Child("tolerations"))...)
+			allErrs = append(allErrs, corevalidation.ValidateTolerations(coreTolerations, fldPath.Index(i).Child("tolerations"), webhookutil.DefaultPodValidationOptions())...)
 		}
 
 		if subset.Patch.Raw != nil {
@@ -326,7 +326,7 @@ func validateWorkloadSpreadSubsets(ws *appsv1beta1.WorkloadSpread, subsets []app
 				if CovErr != nil {
 					allErrs = append(allErrs, field.Invalid(fldPath.Index(i).Child("patch"), newPod, fmt.Sprintf("Convert_v1_Pod_To_core_Pod failed: %v", CovErr)))
 				}
-				allErrs = append(allErrs, corevalidation.ValidatePodSpec(&coreNewPod.Spec, &coreNewPod.ObjectMeta, fldPath.Index(i).Child("patch"), webhookutil.DefaultPodValidationOptions)...)
+				allErrs = append(allErrs, corevalidation.ValidatePodSpec(&coreNewPod.Spec, &coreNewPod.ObjectMeta, fldPath.Index(i).Child("patch"), webhookutil.DefaultPodValidationOptions())...)
 			}
 		}
 

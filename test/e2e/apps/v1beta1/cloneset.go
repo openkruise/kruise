@@ -2263,7 +2263,7 @@ func testUpdateVolumeClaimTemplates(tester *v1beta1.CloneSetTester, randStr stri
 	// update cloneSet image
 	ginkgo.By("Update cloneSet image and vct size changed in previous step")
 	updateImageOnly := func(cs *appsv1beta1.CloneSet) {
-		imageConfig = imageutils.GetConfig(imageutils.Redis)
+		imageConfig = common.RedisConfig
 		cs.Spec.Template.Spec.Containers[0].Image = imageConfig.GetE2EImage()
 		cs.Spec.UpdateStrategy = appsv1beta1.CloneSetUpdateStrategy{
 			Type: appsv1beta1.RollingUpdateCloneSetUpdateStrategyType,
@@ -2278,7 +2278,7 @@ func testUpdateVolumeClaimTemplates(tester *v1beta1.CloneSetTester, randStr stri
 
 	// inplace-only update strategy with image change
 	inplaceOnlyWithImage := func(cs *appsv1beta1.CloneSet) {
-		imageConfig = imageutils.GetConfig(imageutils.Httpd)
+		imageConfig = common.HttpdConfig
 		cs.Spec.Template.Spec.Containers[0].Image = imageConfig.GetE2EImage()
 		cs.Spec.UpdateStrategy = appsv1beta1.CloneSetUpdateStrategy{
 			Type: appsv1beta1.RollingUpdateCloneSetUpdateStrategyType,
@@ -2293,7 +2293,7 @@ func testUpdateVolumeClaimTemplates(tester *v1beta1.CloneSetTester, randStr stri
 
 	// inplace-only update strategy with image and vct changes -> in-place update with pvc no changes
 	inplaceOnlyWithImageAndVCT := func(cs *appsv1beta1.CloneSet) {
-		imageConfig = imageutils.GetConfig(imageutils.Redis)
+		imageConfig = common.RedisConfig
 		cs.Spec.Template.Spec.Containers[0].Image = imageConfig.GetE2EImage()
 		cs.Spec.VolumeClaimTemplates[0].Spec.Resources.Requests = v1.ResourceList{v1.ResourceStorage: resource.MustParse("3Gi")}
 		cs.Spec.VolumeClaimTemplates[1].Spec.Resources.Requests = v1.ResourceList{v1.ResourceStorage: resource.MustParse("3Gi")}

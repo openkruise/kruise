@@ -75,6 +75,12 @@ func TestHandle(t *testing.T) {
 
 	expectedPatches := []jsonpatch.JsonPatchOperation{
 		{
+			// Since k8s.io/apimachinery v0.36 a zero creationTimestamp is
+			// omitted on re-serialization, so the patch drops the null field.
+			Operation: "remove",
+			Path:      "/metadata/creationTimestamp",
+		},
+		{
 			Operation: "add",
 			Path:      "/spec/completionPolicy",
 			Value:     map[string]interface{}{"type": string(appsv1beta1.Always)},
@@ -87,6 +93,10 @@ func TestHandle(t *testing.T) {
 		{
 			Operation: "remove",
 			Path:      "/spec/paused",
+		},
+		{
+			Operation: "remove",
+			Path:      "/spec/template/metadata/creationTimestamp",
 		},
 	}
 	// The response order is not deterministic

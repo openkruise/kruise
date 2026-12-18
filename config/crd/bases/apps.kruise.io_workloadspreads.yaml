@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.17.3
+    controller-gen.kubebuilder.io/version: v0.21.0
   name: workloadspreads.apps.kruise.io
 spec:
   group: apps.kruise.io
@@ -295,9 +295,10 @@ spec:
                           operator:
                             description: |-
                               Operator represents a key's relationship to the value.
-                              Valid operators are Exists and Equal. Defaults to Equal.
+                              Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                               Exists is equivalent to wildcard for value, so that a pod can
                               tolerate all taints of a particular category.
+                              Lt and Gt perform numeric comparisons (requires feature gate TaintTolerationComparisonOperators).
                             type: string
                           tolerationSeconds:
                             description: |-
@@ -628,7 +629,7 @@ spec:
             properties:
               scheduleStrategy:
                 description: ScheduleStrategy indicates the strategy the WorkloadSpread
-                  used to preform the schedule between each of subsets.
+                  used to perform the schedule between each of subsets.
                 properties:
                   adaptive:
                     description: Adaptive is used to communicate parameters when Type
@@ -644,7 +645,7 @@ spec:
                       rescheduleCriticalSeconds:
                         description: |-
                           RescheduleCriticalSeconds indicates how long controller will reschedule a schedule failed Pod to the subset that has
-                          redundant capacity after the subset where the Pod lives. If a Pod was scheduled failed and still in a unschedulabe status
+                          redundant capacity after the subset where the Pod lives. If a Pod was scheduled failed and still in a unschedulable status
                           over RescheduleCriticalSeconds duration, the controller will reschedule it to a suitable subset.
                         format: int32
                         type: integer
@@ -866,9 +867,10 @@ spec:
                           operator:
                             description: |-
                               Operator represents a key's relationship to the value.
-                              Valid operators are Exists and Equal. Defaults to Equal.
+                              Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                               Exists is equivalent to wildcard for value, so that a pod can
                               tolerate all taints of a particular category.
+                              Lt and Gt perform numeric comparisons (requires feature gate TaintTolerationComparisonOperators).
                             type: string
                           tolerationSeconds:
                             description: |-

@@ -223,7 +223,7 @@ func TestValidateStatefulSet(t *testing.T) {
 					UpdateStrategy:      appsv1beta1.StatefulSetUpdateStrategy{Type: apps.RollingUpdateStatefulSetStrategyType},
 				},
 			},
-			expectedFields: []string{"spec.template.metadata.labels"},
+			expectedFields: []string{"spec.template.metadata.labels", "spec.template.spec.containers"},
 		},
 		{
 			name: "negative_replicas",
@@ -236,7 +236,7 @@ func TestValidateStatefulSet(t *testing.T) {
 					UpdateStrategy:      appsv1beta1.StatefulSetUpdateStrategy{Type: apps.RollingUpdateStatefulSetStrategyType},
 				},
 			},
-			expectedFields: []string{"spec.replicas", "spec.template.metadata.labels"},
+			expectedFields: []string{"spec.replicas", "spec.template.metadata.labels", "spec.template.spec.containers"},
 		},
 		{
 			name: "invalid_label",
@@ -273,7 +273,7 @@ func TestValidateStatefulSet(t *testing.T) {
 					UpdateStrategy:      appsv1beta1.StatefulSetUpdateStrategy{Type: apps.RollingUpdateStatefulSetStrategyType},
 				},
 			},
-			expectedFields: []string{"metadata.labels", "spec.selector", "spec.template.metadata.labels", "spec.template.labels"},
+			expectedFields: []string{"metadata.labels", "spec.selector", "spec.template.metadata.labels", "spec.template.labels", "spec.template.spec.containers", "spec.template.labels"},
 		},
 		{
 			name: "invalid_annotation",
@@ -544,7 +544,7 @@ func TestValidateStatefulSet(t *testing.T) {
 					UpdateStrategy:      appsv1beta1.StatefulSetUpdateStrategy{Type: apps.RollingUpdateStatefulSetStrategyType},
 				},
 			},
-			expectedFields: []string{"spec.podManagementPolicy", "spec.template.metadata.labels", "spec.template.spec.activeDeadlineSeconds", "spec.template.spec.restartPolicy"},
+			expectedFields: []string{"spec.podManagementPolicy", "spec.template.metadata.labels", "spec.template.spec.containers", "spec.template.spec.activeDeadlineSeconds", "spec.template.spec.restartPolicy"},
 		},
 	}
 
