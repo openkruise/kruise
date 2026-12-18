@@ -637,8 +637,6 @@ var _ = ginkgo.Describe("CloneSet", ginkgo.Label("CloneSet", "workload"), func()
 			gomega.Expect(cs.Status.Replicas).To(gomega.Equal(int32(3)))
 
 			ginkgo.By("Check cloneSet progressing condition with origin available reason")
-			AfterPreDeleteProgressingCondition, err := tester.GetCloneSetProgressingConditionWithoutTime(cs.Name)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			condition = &appsv1alpha1.CloneSetCondition{
 				Type:               appsv1alpha1.CloneSetConditionTypeProgressing,
 				Status:             v1.ConditionTrue,
@@ -647,7 +645,14 @@ var _ = ginkgo.Describe("CloneSet", ginkgo.Label("CloneSet", "workload"), func()
 				Reason:             string(appsv1alpha1.CloneSetProgressUpdated),
 				Message:            "CloneSet is progressing",
 			}
-			gomega.Expect(AfterPreDeleteProgressingCondition).To(gomega.Equal(condition))
+			// The pod lifecycle label is updated before the CloneSet status is
+			// refreshed by the controller, so poll for the condition instead of
+			// reading it once.
+			gomega.Eventually(func() *appsv1alpha1.CloneSetCondition {
+				afterPreDeleteCondition, err := tester.GetCloneSetProgressingConditionWithoutTime(cs.Name)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				return afterPreDeleteCondition
+			}, 30*time.Second, 3*time.Second).Should(gomega.Equal(condition))
 
 			ginkgo.By("Scale up to 3 again and wait status.replicas to be 4")
 			err = tester.UpdateCloneSet(cs.Name, func(cs *appsv1alpha1.CloneSet) {
