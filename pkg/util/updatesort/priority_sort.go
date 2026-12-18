@@ -82,13 +82,16 @@ func (ps *prioritySort) getPodWeightPriority(podLabels map[string]string) int64 
 	return weight
 }
 
+// getPodOrderPriority returns the level and the order of a pod. The level is the index of the
+// first order term whose key is in the pod labels, and a lower level is sorted first.
+// Pods without any ordered key get the lowest priority, so they are put behind all the others.
 func (ps *prioritySort) getPodOrderPriority(podLabels map[string]string) (int64, int64) {
 	for i, p := range ps.strategy.OrderPriority {
 		if value, ok := podLabels[p.OrderedKey]; ok {
 			return int64(i), getIntFromStringSuffix(value)
 		}
 	}
-	return -1, 0
+	return int64(len(ps.strategy.OrderPriority)), 0
 }
 
 func getIntFromStringSuffix(v string) int64 {
