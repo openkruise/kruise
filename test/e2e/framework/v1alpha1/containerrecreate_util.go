@@ -115,3 +115,22 @@ func (t *ContainerRecreateTester) GetCRR(name string) (*appsv1alpha1.ContainerRe
 func (t *ContainerRecreateTester) GetPod(name string) (*v1.Pod, error) {
 	return t.c.CoreV1().Pods(t.ns).Get(context.TODO(), name, metav1.GetOptions{})
 }
+
+// WaitForLastTermination polls until every given container has its previous termination recorded, and returns the pod.
+// The kubelet can report a recreated container as running and ready before it fills in LastTerminationState.
+func (t *ContainerRecreateTester) WaitForLastTermination(podName string, containers ...string) *v1.Pod {
+	var pod *v1.Pod
+	gomega.Eventually(func() bool {
+		var err error
+		pod, err = t.GetPod(podName)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, name := range containers {
+			status := util.GetContainerStatus(name, pod)
+			if status == nil || status.LastTerminationState.Terminated == nil {
+				return false
+			}
+		}
+		return true
+	}, 30*time.Second, time.Second).Should(gomega.BeTrue())
+	return pod
+}
