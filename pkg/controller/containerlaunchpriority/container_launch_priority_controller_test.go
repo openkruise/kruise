@@ -187,6 +187,27 @@ func TestFindNextPriorities(t *testing.T) {
 			},
 			expected: []int{-1, 0, 3},
 		},
+		{
+			// user-set malformed barrier envs must be skipped without panicking
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{Containers: []v1.Container{
+					{Name: "a", Env: []v1.EnvVar{{Name: appspub.ContainerLaunchBarrierEnvName, Value: "user-set-value"}}},
+					{Name: "b", Env: []v1.EnvVar{{Name: appspub.ContainerLaunchBarrierEnvName, ValueFrom: &v1.EnvVarSource{
+						ConfigMapKeyRef: &v1.ConfigMapKeySelector{Key: "p"},
+					}}}},
+					{Name: "c", Env: []v1.EnvVar{utilcontainerlaunchpriority.GeneratePriorityEnv(3, podName)}},
+				}},
+			},
+			expected: []int{3},
+		},
+		{
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{Containers: []v1.Container{
+					{Name: "a", Env: []v1.EnvVar{{Name: appspub.ContainerLaunchBarrierEnvName, Value: "user-set-value"}}},
+				}},
+			},
+			expected: nil,
+		},
 	}
 
 	for i, tc := range cases {

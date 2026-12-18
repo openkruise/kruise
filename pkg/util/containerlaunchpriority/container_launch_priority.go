@@ -19,6 +19,7 @@ package containerlaunchpriority
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	v1 "k8s.io/api/core/v1"
 
@@ -32,10 +33,24 @@ const (
 
 func GetContainerPriority(c *v1.Container) *int {
 	for _, e := range c.Env {
-		if e.Name == appspub.ContainerLaunchBarrierEnvName {
-			p, _ := strconv.Atoi(e.ValueFrom.ConfigMapKeyRef.Key[priorityStartIndex:])
-			return &p
+		if e.Name != appspub.ContainerLaunchBarrierEnvName {
+			continue
 		}
+		// The env may be set by users instead of the Kruise webhook, so skip
+		// any malformed value rather than panicking. Keep scanning since the
+		// webhook appends its generated env after user-set ones.
+		if e.ValueFrom == nil || e.ValueFrom.ConfigMapKeyRef == nil {
+			continue
+		}
+		key := e.ValueFrom.ConfigMapKeyRef.Key
+		if !strings.HasPrefix(key, "p_") {
+			continue
+		}
+		p, err := strconv.Atoi(key[priorityStartIndex:])
+		if err != nil {
+			continue
+		}
+		return &p
 	}
 	return nil
 }
