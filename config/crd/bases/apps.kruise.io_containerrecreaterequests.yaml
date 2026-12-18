@@ -197,7 +197,7 @@ spec:
                         tcpSocket:
                           description: |-
                             TCPSocket specifies an action involving a TCP port.
-                            TCP hooks not yet supported
+                            TCP hooks are only executed when the TCPSocketPreStopHook feature gate is enabled.
                           properties:
                             host:
                               description: 'Optional: Host name to connect to, defaults
