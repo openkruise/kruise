@@ -800,7 +800,7 @@ func NewStatefulSetController(
 				inplaceupdate.NewForTypedClient(kubeClient, revisionadapter.NewDefaultImpl()),
 				lifecycle.NewForTypedClient(kubeClient),
 				NewRealStatefulSetStatusUpdater(kruiseClient, setInformer.Lister()),
-				history.NewHistory(kubeClient, revInformer.Lister()),
+				history.NewHistory(kubeClient, revInformer.Lister(), revInformer.Informer().(cache.SharedIndexInformer).GetIndexer()),
 				recorder,
 			),
 			podControl: controller.RealPodControl{KubeClient: kubeClient, Recorder: recorder},

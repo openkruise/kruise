@@ -303,7 +303,7 @@ func (r *ReconcileCloneSet) doReconcile(request reconcile.Request) (res reconcil
 	}
 
 	// list all revisions and sort them
-	revisions, err := r.controllerHistory.ListControllerRevisions(instance, selector)
+	revisions, err := r.controllerHistory.ListControllerRevisions(instance, clonesetutils.ControllerKind, selector)
 	if err != nil {
 		return reconcile.Result{}, err
 	}

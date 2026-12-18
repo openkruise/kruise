@@ -365,7 +365,7 @@ func (r *ReconcileEphemeralJob) syncTargetPods(job *appsv1alpha1.EphemeralJob, t
 		return nil
 	})
 	if err != nil {
-		r.recorder.Eventf(job, v1.EventTypeWarning, "CreateFailed", err.Error())
+		r.recorder.Eventf(job, v1.EventTypeWarning, "CreateFailed", "%v", err)
 	}
 
 	return err
@@ -459,7 +459,7 @@ func (r *ReconcileEphemeralJob) removeEphemeralContainers(job *appsv1alpha1.Ephe
 	for _, pod := range targetPods {
 		if duration, removeErr := control.RemoveEphemeralContainer(pod); removeErr != nil {
 			err = fmt.Errorf("failed to remove ephemeral containers for pod %s/%s: %s", pod.Namespace, pod.Name, removeErr.Error())
-			r.recorder.Eventf(job, v1.EventTypeWarning, "RemoveFailed", removeErr.Error())
+			r.recorder.Eventf(job, v1.EventTypeWarning, "RemoveFailed", "%v", removeErr)
 		} else if duration != nil && (retryAfter == nil || *retryAfter > *duration) {
 			retryAfter = duration
 		}

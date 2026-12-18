@@ -186,7 +186,7 @@ func validateJobTemplateSpec(jobSpec *batchv1.JobTemplateSpec, fldPath *field.Pa
 		allErrs = append(allErrs, field.Invalid(fldPath.Root(), jobSpec.Spec.Template, fmt.Sprintf("Convert_v1_PodTemplateSpec_To_core_PodTemplateSpec failed: %v", err)))
 		return allErrs
 	}
-	return append(allErrs, apivalidation.ValidatePodTemplateSpec(coreTemplate, fldPath.Child("template"), webhookutil.DefaultPodValidationOptions)...)
+	return append(allErrs, apivalidation.ValidatePodTemplateSpec(coreTemplate, fldPath.Child("template"), webhookutil.DefaultPodValidationOptions())...)
 }
 
 func validateBroadcastJobTemplateSpec(brJobSpec *appsv1beta1.BroadcastJobTemplateSpec, fldPath *field.Path) field.ErrorList {
@@ -196,7 +196,7 @@ func validateBroadcastJobTemplateSpec(brJobSpec *appsv1beta1.BroadcastJobTemplat
 		allErrs = append(allErrs, field.Invalid(fldPath.Root(), brJobSpec.Spec.Template, fmt.Sprintf("Convert_v1_PodTemplateSpec_To_core_PodTemplateSpec failed: %v", err)))
 		return allErrs
 	}
-	return append(allErrs, apivalidation.ValidatePodTemplateSpec(coreTemplate, fldPath.Child("template"), webhookutil.DefaultPodValidationOptions)...)
+	return append(allErrs, apivalidation.ValidatePodTemplateSpec(coreTemplate, fldPath.Child("template"), webhookutil.DefaultPodValidationOptions())...)
 }
 
 func validateImageListPullJobTemplateSpec(ilpJobSpec *appsv1beta1.ImageListPullJobTemplateSpec, fldPath *field.Path) field.ErrorList {

@@ -52,6 +52,9 @@ func (r *ReconcileWorkloadSpread) getWorkloadLatestVersion(ws *appsv1beta1.Workl
 	if err := r.Get(context.TODO(), key, object); err != nil {
 		return "", client.IgnoreNotFound(err)
 	}
+	// Clients strip TypeMeta on decode; restore the GVK so that version
+	// detection does not depend on how the object was fetched.
+	object.GetObjectKind().SetGroupVersionKind(gvk)
 
 	return wsutil.GetWorkloadVersion(r.Client, object)
 }
@@ -197,7 +200,7 @@ func (r *ReconcileWorkloadSpread) updateDeletionCostForSubsetPods(ws *appsv1beta
 			}
 			r.recorder.Eventf(ws, corev1.EventTypeWarning,
 				"PatchPodDeletionCostFailed",
-				"WorkloadSpread %s/%s failed to patch deletion-cost annotation to %d for Pod %s/%s in subset %s",
+				"WorkloadSpread %s/%s failed to patch deletion-cost annotation to %s for Pod %s/%s in subset %s",
 				ws.Namespace, ws.Name, deletionCostStr, pod.Namespace, pod.Name, subsetName)
 			return err
 		}

@@ -29,9 +29,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	clientset "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 	v1helper "k8s.io/component-helpers/scheduling/corev1"
+	"k8s.io/klog/v2"
+	"k8s.io/kubernetes/pkg/features"
 	"k8s.io/utils/ptr"
 
 	"github.com/openkruise/kruise/test/e2e/framework/common"
@@ -185,7 +188,7 @@ func (t *NodeTester) ListRealNodesWithFake(tolerations []v1.Toleration) ([]*v1.N
 	var nodes []*v1.Node
 	for i := range nodeList.Items {
 		node := &nodeList.Items[i]
-		taint, isUntolerated := v1helper.FindMatchingUntoleratedTaint(node.Spec.Taints, tolerations, nil)
+		taint, isUntolerated := v1helper.FindMatchingUntoleratedTaint(klog.Background(), node.Spec.Taints, tolerations, nil, utilfeature.DefaultFeatureGate.Enabled(features.TaintTolerationComparisonOperators))
 		if !isUntolerated {
 			nodes = append(nodes, node)
 			common.Logf("ListRealNodesWithFake check node %s matched", node.Name)
@@ -300,7 +303,7 @@ func toleratesTaintsWithNoScheduleNoExecuteEffects(taints []v1.Taint, toleration
 
 	toleratesTaint := func(taint v1.Taint) bool {
 		for _, toleration := range tolerations {
-			if toleration.ToleratesTaint(&taint) {
+			if toleration.ToleratesTaint(klog.Background(), &taint, utilfeature.DefaultFeatureGate.Enabled(features.TaintTolerationComparisonOperators)) {
 				return true
 			}
 		}

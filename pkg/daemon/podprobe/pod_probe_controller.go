@@ -165,7 +165,7 @@ func newNodePodProbeInformer(client kruiseclient.Interface, nodeName string) cac
 	}
 
 	return cache.NewSharedIndexInformer(
-		&cache.ListWatch{
+		cache.ToListWatcherWithWatchListSemantics(&cache.ListWatch{
 			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
 				tweakListOptionsFunc(&options)
 				return client.AppsV1alpha1().NodePodProbes().List(context.TODO(), options)
@@ -174,7 +174,7 @@ func newNodePodProbeInformer(client kruiseclient.Interface, nodeName string) cac
 				tweakListOptionsFunc(&options)
 				return client.AppsV1alpha1().NodePodProbes().Watch(context.TODO(), options)
 			},
-		},
+		}, client),
 		&appsv1alpha1.NodePodProbe{},
 		0, // do not resync
 		cache.Indexers{},

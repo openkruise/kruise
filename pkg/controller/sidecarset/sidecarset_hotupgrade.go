@@ -18,7 +18,6 @@ package sidecarset
 
 import (
 	"context"
-	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -34,7 +33,7 @@ import (
 func (p *Processor) flipHotUpgradingContainers(control sidecarcontrol.SidecarControl, pods []*corev1.Pod) error {
 	for _, pod := range pods {
 		if err := p.flipPodSidecarContainer(control, pod); err != nil {
-			p.recorder.Eventf(pod, corev1.EventTypeWarning, "ResetContainerFailed", fmt.Sprintf("reset sidecar container image empty failed: %s", err.Error()))
+			p.recorder.Eventf(pod, corev1.EventTypeWarning, "ResetContainerFailed", "reset sidecar container image empty failed: %s", err.Error())
 			return err
 		}
 		p.recorder.Eventf(pod, corev1.EventTypeNormal, "ResetContainerSucceed", "reset sidecar container image empty successfully")

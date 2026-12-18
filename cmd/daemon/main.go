@@ -88,7 +88,9 @@ func main() {
 	}
 
 	if _, err := os.Stat(*pluginConfigFile); err == nil {
-		err = plugin.RegisterCredentialProviderPlugins(*pluginConfigFile, *pluginBinDir)
+		// The service account getters are only used when the
+		// KubeletServiceAccountTokenForCredentialProviders feature gate is enabled.
+		err = plugin.RegisterCredentialProviderPlugins(*pluginConfigFile, *pluginBinDir, nil, nil)
 		if err != nil {
 			klog.ErrorS(err, "Failed to register credential provider plugins")
 		}

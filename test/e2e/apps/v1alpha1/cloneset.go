@@ -1021,7 +1021,9 @@ var _ = ginkgo.Describe("CloneSet", ginkgo.Label("CloneSet", "workload"), func()
 					return false
 				}
 
-				return nginxStatus.LastTerminationState.Terminated.FinishedAt.After(
+				// Container timestamps are truncated to seconds, so allow
+				// equality at the 10s boundary instead of a strictly later finish.
+				return !nginxStatus.LastTerminationState.Terminated.FinishedAt.Time.Before(
 					redisStatus.State.Running.StartedAt.Time.Add(time.Second * 10))
 			}, 30*time.Second, time.Second).Should(gomega.BeTrue(), "nginx should be stopped after new redis has started 10s")
 
@@ -1239,8 +1241,10 @@ var _ = ginkgo.Describe("CloneSet", ginkgo.Label("CloneSet", "workload"), func()
 			gomega.Expect(redisContainerStatus.RestartCount).Should(gomega.Equal(int32(1)))
 
 			ginkgo.By("Verify nginx should be stopped after new redis has started")
-			gomega.Expect(nginxContainerStatus.LastTerminationState.Terminated.FinishedAt.After(redisContainerStatus.State.Running.StartedAt.Time.Add(time.Second*10))).
-				Should(gomega.Equal(true), fmt.Sprintf("nginx finish at %v is not after redis start %v + 10s",
+			// Container timestamps are truncated to seconds, so allow equality at
+			// the 10s boundary rather than requiring a strictly later finish time.
+			gomega.Expect(nginxContainerStatus.LastTerminationState.Terminated.FinishedAt.Time.Before(redisContainerStatus.State.Running.StartedAt.Time.Add(time.Second*10))).
+				Should(gomega.Equal(false), fmt.Sprintf("nginx finish at %v is before redis start %v + 10s",
 					nginxContainerStatus.LastTerminationState.Terminated.FinishedAt,
 					redisContainerStatus.State.Running.StartedAt))
 
@@ -2045,7 +2049,7 @@ func testUpdateVolumeClaimTemplates(tester *v1alpha1.CloneSetTester, randStr str
 	// update cloneSet image
 	ginkgo.By("Update cloneSet image and vct size changed in previous step")
 	updateImageOnly := func(cs *appsv1alpha1.CloneSet) {
-		imageConfig = imageutils.GetConfig(imageutils.Redis)
+		imageConfig = common.RedisConfig
 		cs.Spec.Template.Spec.Containers[0].Image = imageConfig.GetE2EImage()
 		cs.Spec.UpdateStrategy = appsv1alpha1.CloneSetUpdateStrategy{Type: appsv1alpha1.InPlaceIfPossibleCloneSetUpdateStrategyType}
 	}
@@ -2055,7 +2059,7 @@ func testUpdateVolumeClaimTemplates(tester *v1alpha1.CloneSetTester, randStr str
 
 	// inplace-only update strategy with image change
 	inplaceOnlyWithImage := func(cs *appsv1alpha1.CloneSet) {
-		imageConfig = imageutils.GetConfig(imageutils.Httpd)
+		imageConfig = common.HttpdConfig
 		cs.Spec.Template.Spec.Containers[0].Image = imageConfig.GetE2EImage()
 		cs.Spec.UpdateStrategy = appsv1alpha1.CloneSetUpdateStrategy{Type: appsv1alpha1.InPlaceOnlyCloneSetUpdateStrategyType}
 	}
@@ -2065,7 +2069,7 @@ func testUpdateVolumeClaimTemplates(tester *v1alpha1.CloneSetTester, randStr str
 
 	// inplace-only update strategy with image and vct changes -> in-place update with pvc no changes
 	inplaceOnlyWithImageAndVCT := func(cs *appsv1alpha1.CloneSet) {
-		imageConfig = imageutils.GetConfig(imageutils.Redis)
+		imageConfig = common.RedisConfig
 		cs.Spec.Template.Spec.Containers[0].Image = imageConfig.GetE2EImage()
 		cs.Spec.VolumeClaimTemplates[0].Spec.Resources.Requests = v1.ResourceList{v1.ResourceStorage: resource.MustParse("3Gi")}
 		cs.Spec.VolumeClaimTemplates[1].Spec.Resources.Requests = v1.ResourceList{v1.ResourceStorage: resource.MustParse("3Gi")}

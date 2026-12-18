@@ -184,7 +184,7 @@ func newPodInformer(client clientset.Interface, nodeName string) cache.SharedInd
 		opt.FieldSelector = "spec.nodeName=" + nodeName
 	}
 	return cache.NewSharedIndexInformer(
-		&cache.ListWatch{
+		cache.ToListWatcherWithWatchListSemantics(&cache.ListWatch{
 			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
 				tweakListOptionsFunc(&options)
 				return client.CoreV1().Pods(v1.NamespaceAll).List(context.TODO(), options)
@@ -193,7 +193,7 @@ func newPodInformer(client clientset.Interface, nodeName string) cache.SharedInd
 				tweakListOptionsFunc(&options)
 				return client.CoreV1().Pods(v1.NamespaceAll).Watch(context.TODO(), options)
 			},
-		},
+		}, client),
 		&v1.Pod{},
 		0, // do not resync
 		cache.Indexers{},

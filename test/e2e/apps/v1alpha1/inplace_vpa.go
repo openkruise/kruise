@@ -861,6 +861,19 @@ func waitCloneSetUpdatedAndReady(tester *v1alpha1.CloneSetTester, cs *appsv1alph
 	}, &a, &b, &c)
 }
 
+func isKubernetesVersionAtLeast134(c clientset.Interface) bool {
+	v, err := c.Discovery().ServerVersion()
+	if err != nil {
+		apps2.Logf("Failed to discovery server version: %v", err)
+		return false
+	}
+	minor, err := strconv.Atoi(v.Minor)
+	if err != nil {
+		return false
+	}
+	return minor >= 34
+}
+
 func testUpdateResource(tester *v1alpha1.CloneSetTester, fn func(pod *v1.PodTemplateSpec), resizePolicy []v1.ContainerResizePolicy, injectFailedResource bool) {
 	var err error
 	randStr := rand.String(10)
@@ -903,6 +916,14 @@ func testUpdateResource(tester *v1alpha1.CloneSetTester, fn func(pod *v1.PodTemp
 		ginkgo.By("Update with large resource")
 		updateClone(tester, fn, cs, true)
 
+		// Since k8s 1.34 an oversized resize no longer surfaces as an
+		// Infeasible/Deferred status on an updated pod: 1.34/1.35 accept the
+		// resize patch but leave the pod stuck not-ready, and 1.36+ reject the
+		// patch at admission ("node didn't have enough allocatable resources")
+		// so the pod stays at the old revision. Older versions accept the patch
+		// and the kubelet reports the resize as Infeasible/Deferred.
+		oversizedResizeNotApplied := isKubernetesVersionAtLeast134(tester.ClientSet())
+
 		ginkgo.By("Wait for one pods updated and rejected")
 		gomega.Eventually(func() int32 {
 			cs, err = tester.GetCloneSet(cs.Name)
@@ -917,10 +938,20 @@ func testUpdateResource(tester *v1alpha1.CloneSetTester, fn func(pod *v1.PodTemp
 			for _, pod := range pods {
 				revision := pod.Labels[apps.ControllerRevisionHashLabelKey]
 				if strings.Contains(updatedVersion, revision) {
-					if pod.Status.Resize == v1.PodResizeStatusInfeasible {
+					// An oversized resize is reported as Infeasible or Deferred
+					// (retryable); both mean it was not applied.
+					if pod.Status.Resize == v1.PodResizeStatusInfeasible || pod.Status.Resize == v1.PodResizeStatusDeferred {
 						return 1
 					}
 				}
+			}
+
+			// On k8s >= 1.34 the oversized resize never yields an available
+			// updated pod: it is either stuck not-ready (1.34/1.35) or rejected
+			// at admission keeping the old revision (1.36+). Once the controller
+			// has observed the update, no replica is available at the new revision.
+			if oversizedResizeNotApplied && cs.Status.ObservedGeneration == cs.Generation && cs.Status.UpdatedAvailableReplicas == 0 {
+				return 1
 			}
 
 			SkipTestWhenCgroupError(pods[0])
@@ -1081,8 +1112,10 @@ func testWithResizePolicy(resizePolicy []v1.ContainerResizePolicy) {
 		gomega.Expect(redisContainerStatus.RestartCount).Should(gomega.Equal(int32(1)))
 
 		ginkgo.By("Verify nginx should be stopped after new redis has started 10s")
-		gomega.Expect(nginxContainerStatus.LastTerminationState.Terminated.FinishedAt.After(redisContainerStatus.State.Running.StartedAt.Time.Add(time.Second*10))).
-			Should(gomega.Equal(true), fmt.Sprintf("nginx finish at %v is not after redis start %v + 10s",
+		// Container timestamps are truncated to seconds, so allow equality at
+		// the 10s boundary rather than requiring a strictly later finish time.
+		gomega.Expect(nginxContainerStatus.LastTerminationState.Terminated.FinishedAt.Time.Before(redisContainerStatus.State.Running.StartedAt.Time.Add(time.Second*10))).
+			Should(gomega.Equal(false), fmt.Sprintf("nginx finish at %v is before redis start %v + 10s",
 				nginxContainerStatus.LastTerminationState.Terminated.FinishedAt,
 				redisContainerStatus.State.Running.StartedAt))
 
@@ -1236,8 +1269,10 @@ func testWithResizePolicy(resizePolicy []v1.ContainerResizePolicy) {
 			// fix https://github.com/openkruise/kruise/issues/1925
 			t = nginxContainerStatus.State.Running.StartedAt.Time
 		}
-		gomega.Expect(t.After(redisContainerStatus.State.Running.StartedAt.Time.Add(time.Second*10))).
-			Should(gomega.Equal(true), fmt.Sprintf("nginx finish at %v is not after redis start %v + 10s",
+		// Container timestamps are truncated to seconds, so allow equality at
+		// the 10s boundary rather than requiring a strictly later finish time.
+		gomega.Expect(t.Before(redisContainerStatus.State.Running.StartedAt.Time.Add(time.Second*10))).
+			Should(gomega.Equal(false), fmt.Sprintf("nginx finish at %v is before redis start %v + 10s",
 				nginxContainerStatus.LastTerminationState.Terminated.FinishedAt,
 				redisContainerStatus.State.Running.StartedAt))
 

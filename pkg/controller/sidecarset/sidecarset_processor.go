@@ -350,7 +350,7 @@ func (p *Processor) registerLatestRevision(set *appsv1beta1.SidecarSet, pods []*
 	// get revision selector of this sidecarSet
 	hc := sidecarcontrol.NewHistoryControl(p.Client)
 	// list all revisions
-	revisions, err := p.historyController.ListControllerRevisions(sidecarcontrol.MockSidecarSetForRevision(set), hc.GetRevisionSelector(sidecarSet))
+	revisions, err := p.historyController.ListControllerRevisions(sidecarcontrol.MockSidecarSetForRevision(set), controllerKind, hc.GetRevisionSelector(sidecarSet))
 	if err != nil {
 		klog.ErrorS(err, "Failed to list history controllerRevisions", "sidecarSet", klog.KObj(sidecarSet))
 		return nil, collisionCount, err
