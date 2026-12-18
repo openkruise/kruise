@@ -294,7 +294,7 @@ func TestGetContainerPriority_EdgeCases(t *testing.T) {
 					},
 				},
 			},
-			expected: intPtr(5),
+			expected: nil,
 		},
 		{
 			name: "container with non-numeric priority",
@@ -311,7 +311,7 @@ func TestGetContainerPriority_EdgeCases(t *testing.T) {
 					},
 				},
 			},
-			expected: intPtr(0),
+			expected: nil,
 		},
 		{
 			name: "container with very large priority",
@@ -343,19 +343,75 @@ func TestGetContainerPriority_EdgeCases(t *testing.T) {
 			},
 			expected: nil,
 		},
+		{
+			name: "container with ValueFrom but no ConfigMapKeyRef",
+			container: &v1.Container{
+				Name: "test-container",
+				Env: []v1.EnvVar{
+					{
+						Name: appspub.ContainerLaunchBarrierEnvName,
+						ValueFrom: &v1.EnvVarSource{
+							SecretKeyRef: &v1.SecretKeySelector{
+								Key: "p_5",
+							},
+						},
+					},
+				},
+			},
+			expected: nil,
+		},
+		{
+			name: "container with empty key",
+			container: &v1.Container{
+				Name: "test-container",
+				Env: []v1.EnvVar{
+					{
+						Name: appspub.ContainerLaunchBarrierEnvName,
+						ValueFrom: &v1.EnvVarSource{
+							ConfigMapKeyRef: &v1.ConfigMapKeySelector{
+								Key: "",
+							},
+						},
+					},
+				},
+			},
+			expected: nil,
+		},
+		{
+			name: "container with prefix-only key",
+			container: &v1.Container{
+				Name: "test-container",
+				Env: []v1.EnvVar{
+					{
+						Name: appspub.ContainerLaunchBarrierEnvName,
+						ValueFrom: &v1.EnvVarSource{
+							ConfigMapKeyRef: &v1.ConfigMapKeySelector{
+								Key: "p_",
+							},
+						},
+					},
+				},
+			},
+			expected: nil,
+		},
+		{
+			name: "malformed user-set env followed by webhook-injected env",
+			container: &v1.Container{
+				Name: "test-container",
+				Env: []v1.EnvVar{
+					{
+						Name:  appspub.ContainerLaunchBarrierEnvName,
+						Value: "direct-value",
+					},
+					GeneratePriorityEnv(7, "test-pod"),
+				},
+			},
+			expected: intPtr(7),
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// For cases that would panic, we need to handle them specially
-			if tt.name == "container with env var but no ValueFrom" ||
-				tt.name == "container with invalid key format (too short)" {
-				assert.Panics(t, func() {
-					GetContainerPriority(tt.container)
-				})
-				return
-			}
-
 			result := GetContainerPriority(tt.container)
 			if tt.expected == nil {
 				assert.Nil(t, result)
