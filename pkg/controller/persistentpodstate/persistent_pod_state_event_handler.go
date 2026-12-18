@@ -150,8 +150,8 @@ func (p *enqueueRequestForStatefulSet) Create(ctx context.Context, evt event.Typ
 func (p *enqueueRequestForStatefulSet) Delete(ctx context.Context, evt event.TypedDeleteEvent[*appsv1.StatefulSet], q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
 	sts := evt.Object
 	if pps := mutating.SelectorPersistentPodState(p.reader, appsv1beta1.TargetReference{
-		APIVersion: KruiseKindSts.GroupVersion().String(),
-		Kind:       KruiseKindSts.Kind,
+		APIVersion: KindSts.GroupVersion().String(),
+		Kind:       KindSts.Kind,
 		Name:       sts.Name,
 	}, sts.Namespace); pps != nil {
 		q.Add(reconcile.Request{
