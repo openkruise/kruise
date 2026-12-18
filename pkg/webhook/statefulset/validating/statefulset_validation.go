@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	appsvalidation "k8s.io/kubernetes/pkg/apis/apps/validation"
+	core "k8s.io/kubernetes/pkg/apis/core"
 	apivalidation "k8s.io/kubernetes/pkg/apis/core/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -207,7 +208,38 @@ func validateSpecSelector(spec *appsv1beta1.StatefulSetSpec, fldPath *field.Path
 			allErrs = append(allErrs, field.Invalid(fldPath.Root(), spec.Template, fmt.Sprintf("Convert_v1_PodTemplateSpec_To_core_PodTemplateSpec failed: %v", err)))
 			return allErrs
 		}
-		allErrs = append(allErrs, appsvalidation.ValidatePodTemplateSpecForStatefulSet(coreTemplate, selector, fldPath.Child("template"), webhookutil.DefaultPodValidationOptions(), appsvalidation.StatefulSetValidationOptions{})...)
+		// The controller fills hostname/subdomain and the volumeClaimTemplates
+		// volumes into each pod, so mirror upstream ValidateStatefulSetSpec and
+		// inject them before validating to avoid false volumeMounts errors.
+		templateToValidate := coreTemplate
+		if len(coreTemplate.Spec.Subdomain) > 0 || len(coreTemplate.Spec.Hostname) > 0 || len(spec.VolumeClaimTemplates) > 0 {
+			templateToValidate = coreTemplate.DeepCopy()
+			templateToValidate.Spec.Subdomain = ""
+			templateToValidate.Spec.Hostname = ""
+			if len(spec.VolumeClaimTemplates) > 0 {
+				claimVolumes := make(map[string]core.Volume, len(spec.VolumeClaimTemplates))
+				for i := range spec.VolumeClaimTemplates {
+					name := spec.VolumeClaimTemplates[i].Name
+					claimVolumes[name] = core.Volume{
+						Name: name,
+						VolumeSource: core.VolumeSource{
+							PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: name},
+						},
+					}
+				}
+				newVolumes := make([]core.Volume, 0, len(claimVolumes)+len(templateToValidate.Spec.Volumes))
+				for _, v := range claimVolumes {
+					newVolumes = append(newVolumes, v)
+				}
+				for _, v := range templateToValidate.Spec.Volumes {
+					if _, ok := claimVolumes[v.Name]; !ok {
+						newVolumes = append(newVolumes, v)
+					}
+				}
+				templateToValidate.Spec.Volumes = newVolumes
+			}
+		}
+		allErrs = append(allErrs, appsvalidation.ValidatePodTemplateSpecForStatefulSet(templateToValidate, selector, fldPath.Child("template"), webhookutil.DefaultPodValidationOptions(), appsvalidation.StatefulSetValidationOptions{})...)
 	}
 	return allErrs
 }

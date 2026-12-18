@@ -36,8 +36,8 @@ import (
 	apivalidation "k8s.io/kubernetes/pkg/apis/core/validation"
 	"k8s.io/utils/pointer"
 
-	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 	"github.com/openkruise/kruise/apis/apps/defaults"
+	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 	udctrl "github.com/openkruise/kruise/pkg/controller/uniteddeployment"
 	webhookutil "github.com/openkruise/kruise/pkg/webhook/util"
 	"github.com/openkruise/kruise/pkg/webhook/util/convertor"
