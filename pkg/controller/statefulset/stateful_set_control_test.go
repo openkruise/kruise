@@ -2370,6 +2370,43 @@ func TestStatefulSetControlRollingUpdateWithSpecifiedDelete(t *testing.T) {
 	assert.Equal(t, pods[3].Spec.Containers[0].Image, "foo")
 }
 
+func TestStatefulSetControlRetriesSpecifiedDeleteAfterError(t *testing.T) {
+	set := burst(newStatefulSet(1))
+	// Exclude the Pod from rolling updates so only specified deletion can remove it.
+	set.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateStatefulSetStrategy{
+		Partition: ptr.To(*set.Spec.Replicas),
+	}
+	om, _, ssc, stop := setupController(fake.NewSimpleClientset(), kruisefake.NewSimpleClientset(set))
+	defer close(stop)
+
+	pod := newStatefulSetPod(set, 0)
+	pod.Status.Phase = v1.PodRunning
+	pod.Labels[appsv1alpha1.SpecifiedDeleteKey] = "true"
+	if err := om.UpdatePod(pod); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	deleteErr := apierrors.NewServiceUnavailable("API server unavailable")
+	om.SetDeleteStatefulPodError(deleteErr, 0)
+	err := ssc.UpdateStatefulSet(ctx, set, []*v1.Pod{pod})
+	assert.ErrorIs(t, err, deleteErr)
+	assert.Equal(t, 1, om.deletePodTracker.requests)
+	remaining, err := om.GetPod(set.Namespace, pod.Name)
+	if err != nil {
+		t.Fatalf("expected Pod to remain after failed deletion: %v", err)
+	}
+
+	// A failed attempt must not suppress the retry on the next sync.
+	if err := ssc.UpdateStatefulSet(ctx, set, []*v1.Pod{remaining}); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, 2, om.deletePodTracker.requests)
+	if _, err := om.GetPod(set.Namespace, pod.Name); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected Pod to be deleted on retry, got %v", err)
+	}
+}
+
 func TestStatefulSetControlInPlaceUpdate(t *testing.T) {
 	set := burst(newStatefulSet(3))
 	var partition int32 = 1
