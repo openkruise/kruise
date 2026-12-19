@@ -829,7 +829,7 @@ func (r *ReconcileWorkloadSpread) calculateWorkloadSpreadSubsetStatus(ws *appsv1
 
 func (r *ReconcileWorkloadSpread) UpdateWorkloadSpreadStatus(ws *appsv1beta1.WorkloadSpread,
 	status *appsv1beta1.WorkloadSpreadStatus) error {
-	if apiequality.Semantic.DeepEqual(status, ws.Status) {
+	if apiequality.Semantic.DeepEqual(status, &ws.Status) {
 		return nil
 	}
 

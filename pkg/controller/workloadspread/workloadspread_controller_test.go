@@ -41,6 +41,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
@@ -2595,5 +2596,42 @@ func TestGetPodJob(t *testing.T) {
 			}
 			_ = pods
 		})
+	}
+}
+
+func TestUpdateWorkloadSpreadStatusNoOp(t *testing.T) {
+	ws := &appsv1beta1.WorkloadSpread{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-ws",
+			Namespace: "default",
+			UID:       "ws-uid-1",
+		},
+		Status: appsv1beta1.WorkloadSpreadStatus{
+			ObservedGeneration: 1,
+			SubsetStatuses: []appsv1beta1.WorkloadSpreadSubsetStatus{
+				{Name: "subset-a", Replicas: 2},
+			},
+		},
+	}
+
+	updateCalls := 0
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(ws).
+		WithStatusSubresource(&appsv1beta1.WorkloadSpread{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceUpdate: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+				updateCalls++
+				return c.Status().Update(ctx, obj, opts...)
+			},
+		}).
+		Build()
+
+	r := &ReconcileWorkloadSpread{Client: fakeClient}
+	if err := r.UpdateWorkloadSpreadStatus(ws, ws.Status.DeepCopy()); err != nil {
+		t.Fatalf("UpdateWorkloadSpreadStatus failed: %v", err)
+	}
+	if updateCalls != 0 {
+		t.Fatalf("expected 0 status updates when status is unchanged, got %d", updateCalls)
 	}
 }
