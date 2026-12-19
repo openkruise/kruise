@@ -619,3 +619,51 @@ func TestSyncNodePodProbe(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncUpdateNodePodProbeStatusNoOp(t *testing.T) {
+	npp := demoNodePodProbe.DeepCopy()
+	npp.Status = appsv1alpha1.NodePodProbeStatus{
+		PodProbeStatuses: []appsv1alpha1.PodProbeStatus{
+			{
+				Name: "pod-0",
+				UID:  "pod-0-uid",
+				ProbeStates: []appsv1alpha1.ContainerProbeState{
+					{
+						Name:  "ppm-1#healthy",
+						State: appsv1alpha1.ProbeSucceeded,
+					},
+				},
+			},
+		},
+	}
+
+	fakeClient := fake.NewSimpleClientset(npp)
+	informer := newNodePodProbeInformer(fakeClient, "node-1")
+	c := &Controller{
+		nodePodProbeInformer: informer,
+		nodePodProbeLister:   listersalpha1.NewNodePodProbeLister(informer.GetIndexer()),
+		nodePodProbeClient:   fakeClient.AppsV1alpha1().NodePodProbes(),
+		nodeName:             "node-1",
+		result: newResultManager(workqueue.NewNamedRateLimitingQueue(
+			workqueue.NewItemExponentialFailureRateLimiter(500*time.Millisecond, 50*time.Second),
+			"sync_node_pod_probe",
+		)),
+		eventRecorder: record.NewFakeRecorder(10),
+	}
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	go c.nodePodProbeInformer.Run(stopCh)
+	if !cache.WaitForCacheSync(stopCh, c.nodePodProbeInformer.HasSynced) {
+		t.Fatal("failed to sync NodePodProbe informer cache")
+	}
+
+	fakeClient.ClearActions()
+	if err := c.syncUpdateNodePodProbeStatus(); err != nil {
+		t.Fatalf("syncUpdateNodePodProbeStatus failed: %v", err)
+	}
+	for _, action := range fakeClient.Actions() {
+		if action.GetVerb() == "update" {
+			t.Fatalf("expected no UpdateStatus call when status is unchanged, got %v", action)
+		}
+	}
+}

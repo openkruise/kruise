@@ -31,6 +31,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
 	"github.com/openkruise/kruise/pkg/util"
@@ -2087,4 +2088,83 @@ func TestMarkerServerlessPod(t *testing.T) {
 		})
 	}
 
+}
+
+func TestUpdateNodePodProbesNoOp(t *testing.T) {
+	probeSpec := appsv1alpha1.ContainerProbeSpec{
+		Probe: corev1.Probe{
+			ProbeHandler: corev1.ProbeHandler{
+				Exec: &corev1.ExecAction{
+					Command: []string{"/bin/sh", "-c", "/healthy.sh"},
+				},
+			},
+		},
+	}
+	ppm := &appsv1alpha1.PodProbeMarker{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "ppm-1",
+			Namespace: "default",
+		},
+		Spec: appsv1alpha1.PodProbeMarkerSpec{
+			Probes: []appsv1alpha1.PodContainerProbe{
+				{
+					Name:          "healthy",
+					ContainerName: "main",
+					Probe:         probeSpec,
+				},
+			},
+		},
+	}
+	npp := &appsv1alpha1.NodePodProbe{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node-1",
+		},
+		Spec: appsv1alpha1.NodePodProbeSpec{
+			PodProbes: []appsv1alpha1.PodProbe{
+				{
+					Name:      "pod-1",
+					Namespace: "default",
+					UID:       "pod-1-uid",
+					IP:        "1.1.1.1",
+					Probes: []appsv1alpha1.ContainerProbe{
+						{
+							Name:          "ppm-1#healthy",
+							ContainerName: "main",
+							Probe:         probeSpec,
+						},
+					},
+				},
+			},
+		},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "pod-1",
+			Namespace: "default",
+			UID:       "pod-1-uid",
+		},
+		Status: corev1.PodStatus{
+			PodIP: "1.1.1.1",
+		},
+	}
+
+	updateCalls := 0
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithRuntimeObjects(npp).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				updateCalls++
+				return c.Update(ctx, obj, opts...)
+			},
+		}).
+		Build()
+
+	r := &ReconcilePodProbeMarker{Client: fakeClient}
+	if err := r.updateNodePodProbes(ppm, "node-1", []*corev1.Pod{pod}); err != nil {
+		t.Fatalf("updateNodePodProbes failed: %v", err)
+	}
+	if updateCalls != 0 {
+		t.Fatalf("expected 0 updates when NodePodProbe spec is unchanged, got %d", updateCalls)
+	}
 }
