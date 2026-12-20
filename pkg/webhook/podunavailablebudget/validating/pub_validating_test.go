@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -640,6 +641,115 @@ func TestHandle(t *testing.T) {
 					msg = resp.Result.Message
 				}
 				t.Fatalf("wantAllowed=%v got=%v msg=%s", cs.wantAllowed, resp.Allowed, msg)
+			}
+		})
+	}
+}
+
+func TestPubValidationFieldPaths(t *testing.T) {
+	selectorOnly := func() *policyv1beta1.PodUnavailableBudget {
+		pub := pubDemo.DeepCopy()
+		pub.Spec.TargetReference = nil
+		pub.Spec.MinAvailable = nil
+		return pub
+	}
+	targetRefOnly := func() *policyv1beta1.PodUnavailableBudget {
+		pub := pubDemo.DeepCopy()
+		pub.Spec.Selector = nil
+		pub.Spec.MinAvailable = nil
+		return pub
+	}
+
+	cases := []struct {
+		name     string
+		validate func() field.ErrorList
+		expected []*field.Error
+	}{
+		{
+			name: "neither selector nor targetRef set",
+			validate: func() field.ErrorList {
+				pub := selectorOnly()
+				pub.Spec.Selector = nil
+				return validatePodUnavailableBudgetSpecV1beta1(pub, field.NewPath("spec"))
+			},
+			expected: []*field.Error{{Type: field.ErrorTypeRequired, Field: "spec.selector"}},
+		},
+		{
+			name: "both selector and targetRef set",
+			validate: func() field.ErrorList {
+				pub := selectorOnly()
+				pub.Spec.TargetReference = pubDemo.Spec.TargetReference.DeepCopy()
+				return validatePodUnavailableBudgetSpecV1beta1(pub, field.NewPath("spec"))
+			},
+			expected: []*field.Error{{Type: field.ErrorTypeForbidden, Field: "spec.targetRef"}},
+		},
+		{
+			name: "neither maxUnavailable nor minAvailable set",
+			validate: func() field.ErrorList {
+				pub := selectorOnly()
+				pub.Spec.MaxUnavailable = nil
+				return validatePodUnavailableBudgetSpecV1beta1(pub, field.NewPath("spec"))
+			},
+			expected: []*field.Error{{Type: field.ErrorTypeRequired, Field: "spec.maxUnavailable"}},
+		},
+		{
+			name: "both maxUnavailable and minAvailable set",
+			validate: func() field.ErrorList {
+				pub := selectorOnly()
+				pub.Spec.MinAvailable = &intstr.IntOrString{Type: intstr.Int, IntVal: 1}
+				return validatePodUnavailableBudgetSpecV1beta1(pub, field.NewPath("spec"))
+			},
+			expected: []*field.Error{{Type: field.ErrorTypeForbidden, Field: "spec.minAvailable"}},
+		},
+		{
+			name: "targetRef conflicts with another pub",
+			validate: func() field.ErrorList {
+				other := targetRefOnly()
+				other.Name = "pub-other"
+				return validatePubConflictV1beta1(targetRefOnly(), []policyv1beta1.PodUnavailableBudget{*other}, field.NewPath("spec"))
+			},
+			expected: []*field.Error{{Type: field.ErrorTypeInvalid, Field: "spec.targetRef"}},
+		},
+		{
+			name: "selector changed on update",
+			validate: func() field.ErrorList {
+				pub := selectorOnly()
+				pub.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": "pub-changed"}}
+				return validateUpdatePubConflictV1beta1(pub, selectorOnly(), field.NewPath("spec"))
+			},
+			expected: []*field.Error{{Type: field.ErrorTypeForbidden, Field: "spec.selector"}},
+		},
+		{
+			name: "targetRef changed on update",
+			validate: func() field.ErrorList {
+				pub := targetRefOnly()
+				pub.Spec.TargetReference.Name = "deployment-changed"
+				return validateUpdatePubConflictV1beta1(pub, targetRefOnly(), field.NewPath("spec"))
+			},
+			expected: []*field.Error{{Type: field.ErrorTypeForbidden, Field: "spec.targetRef"}},
+		},
+		{
+			name: "selector replaced by targetRef on update",
+			validate: func() field.ErrorList {
+				return validateUpdatePubConflictV1beta1(targetRefOnly(), selectorOnly(), field.NewPath("spec"))
+			},
+			expected: []*field.Error{
+				{Type: field.ErrorTypeForbidden, Field: "spec.selector"},
+				{Type: field.ErrorTypeForbidden, Field: "spec.targetRef"},
+			},
+		},
+	}
+
+	for _, cs := range cases {
+		t.Run(cs.name, func(t *testing.T) {
+			errList := cs.validate()
+			if len(errList) != len(cs.expected) {
+				t.Fatalf("expect %d errors but got %d: %v", len(cs.expected), len(errList), errList.ToAggregate())
+			}
+			for i, expected := range cs.expected {
+				if errList[i].Type != expected.Type || errList[i].Field != expected.Field {
+					t.Errorf("error %d: expect %s at %q, got %s at %q", i, expected.Type, expected.Field, errList[i].Type, errList[i].Field)
+				}
 			}
 		})
 	}
