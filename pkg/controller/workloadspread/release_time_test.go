@@ -31,6 +31,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 	"github.com/openkruise/kruise/pkg/features"
@@ -186,4 +187,21 @@ func TestRescheduleSubsetWithTerminatingPods(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReconcileDeletedWorkloadSpreadClearsReleaseTimes(t *testing.T) {
+	ws := workloadSpreadDemo.DeepCopy()
+	reconciler := ReconcileWorkloadSpread{
+		Client:   fake.NewClientBuilder().WithScheme(scheme).Build(),
+		recorder: record.NewFakeRecorder(10),
+	}
+	key := getWorkloadSpreadKey(ws)
+	terminating := newTerminatingPod(time.Now().Add(time.Minute))
+	require.NotEmpty(t, reconciler.releaseTimes.update(key, map[string][]*corev1.Pod{"subset-a": {terminating}}, time.Now()))
+
+	_, err := reconciler.Reconcile(context.TODO(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(ws)})
+	require.NoError(t, err)
+
+	_, ok := reconciler.releaseTimes.store.Load(key)
+	assert.False(t, ok, "release times should be removed with the WorkloadSpread")
 }
