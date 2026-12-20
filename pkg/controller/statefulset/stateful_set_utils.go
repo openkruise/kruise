@@ -650,6 +650,8 @@ func inconsistentStatus(set *appsv1beta1.StatefulSet, status *appsv1beta1.Statef
 		status.ReadyReplicas != set.Status.ReadyReplicas ||
 		status.AvailableReplicas != set.Status.AvailableReplicas ||
 		status.UpdatedReplicas != set.Status.UpdatedReplicas ||
+		status.UpdatedReadyReplicas != set.Status.UpdatedReadyReplicas ||
+		status.UpdatedAvailableReplicas != set.Status.UpdatedAvailableReplicas ||
 		status.CurrentRevision != set.Status.CurrentRevision ||
 		status.UpdateRevision != set.Status.UpdateRevision ||
 		status.LabelSelector != set.Status.LabelSelector {
