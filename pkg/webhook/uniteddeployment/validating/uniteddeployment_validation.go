@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	unversionedvalidation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	kubeapps "k8s.io/kubernetes/pkg/apis/apps"
@@ -36,8 +37,10 @@ import (
 	apivalidation "k8s.io/kubernetes/pkg/apis/core/validation"
 	"k8s.io/utils/pointer"
 
+	"github.com/openkruise/kruise/apis/apps/defaults"
 	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 	udctrl "github.com/openkruise/kruise/pkg/controller/uniteddeployment"
+	clonesetvalidating "github.com/openkruise/kruise/pkg/webhook/cloneset/validating"
 	webhookutil "github.com/openkruise/kruise/pkg/webhook/util"
 	"github.com/openkruise/kruise/pkg/webhook/util/convertor"
 )
@@ -232,10 +235,110 @@ func validateSubsetReplicasV1beta1(expectedReplicas *int32, subsets []appsv1beta
 	return errList
 }
 
-// validateUnitedDeploymentV1beta1 validates a v1beta1 UnitedDeployment.
+// validateUnitedDeploymentV1beta1 validates a v1beta1 UnitedDeployment on create.
 func validateUnitedDeploymentV1beta1(unitedDeployment *appsv1beta1.UnitedDeployment) field.ErrorList {
+	return validateUnitedDeploymentWithOldV1beta1(unitedDeployment, nil)
+}
+
+// validateUnitedDeploymentWithOldV1beta1 validates a v1beta1 UnitedDeployment.
+// oldUnitedDeployment is the stored object on update and nil on create.
+func validateUnitedDeploymentWithOldV1beta1(unitedDeployment, oldUnitedDeployment *appsv1beta1.UnitedDeployment) field.ErrorList {
 	allErrs := apivalidation.ValidateObjectMeta(&unitedDeployment.ObjectMeta, true, apimachineryvalidation.NameIsDNSSubdomain, field.NewPath("metadata"))
 	allErrs = append(allErrs, validateUnitedDeploymentSpecV1beta1(&unitedDeployment.Spec, field.NewPath("spec"))...)
+	// Like ValidateStatefulSetUpdate in Kubernetes 1.36 does for pod templates, skip the cloneSetTemplate checks
+	// on update when the stored object already fails them, so that objects stored before these checks
+	// were added can still be updated, for example to remove a finalizer.
+	if oldUnitedDeployment == nil || len(validateCloneSetTemplateV1beta1(&oldUnitedDeployment.Spec, field.NewPath("spec"))) == 0 {
+		allErrs = append(allErrs, validateCloneSetTemplateV1beta1(&unitedDeployment.Spec, field.NewPath("spec"))...)
+	}
+	return allErrs
+}
+
+// validateCloneSetTemplateV1beta1 checks spec.template.cloneSetTemplate with the CloneSet webhook's
+// validation, which every subset CloneSet must pass. The controller builds each subset CloneSet from
+// the template and sets replicas, partition, the subset-name and controller-revision-hash labels and
+// the subset's patch itself, so these are left out here. Like the other templates, the template is
+// checked without any subset patch.
+func validateCloneSetTemplateV1beta1(spec *appsv1beta1.UnitedDeploymentSpec, fldPath *field.Path) field.ErrorList {
+	template := spec.Template.CloneSetTemplate
+	if template == nil || spec.Selector == nil {
+		return nil
+	}
+	selector, err := metav1.LabelSelectorAsSelector(spec.Selector)
+	if err != nil {
+		// reported by validateUnitedDeploymentSpecV1beta1
+		return nil
+	}
+	fldPath = fldPath.Child("template", "cloneSetTemplate")
+	allErrs := field.ErrorList{}
+
+	// The controller adds selector.matchLabels to the labels of a subset CloneSet, but not to the
+	// labels of its pod template, and sets the subset-name and controller-revision-hash labels on
+	// both.
+	setLabels := labels.Set{}
+	for k, v := range template.Labels {
+		setLabels[k] = v
+	}
+	for k, v := range spec.Selector.MatchLabels {
+		setLabels[k] = v
+	}
+	delete(setLabels, appsv1beta1.SubSetNameLabelKey)
+	delete(setLabels, appsv1beta1.ControllerRevisionHashLabelKey)
+	podLabels := labels.Set(template.Spec.Template.Labels)
+
+	// The controller lists its subset CloneSets with the selector, and the CloneSet webhook requires
+	// the selector of a subset CloneSet, which is the selector plus the subset-name label, to match its
+	// pod template labels. Requirements on the labels the controller sets depend on the subset.
+	setLabelsMatch, podLabelsMatch := true, true
+	requirements, _ := selector.Requirements()
+	for _, requirement := range requirements {
+		if requirement.Key() == appsv1beta1.SubSetNameLabelKey || requirement.Key() == appsv1beta1.ControllerRevisionHashLabelKey {
+			continue
+		}
+		setLabelsMatch = setLabelsMatch && requirement.Matches(setLabels)
+		podLabelsMatch = podLabelsMatch && requirement.Matches(podLabels)
+	}
+	if !setLabelsMatch {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("metadata", "labels"), template.Labels, "`selector` does not match template `labels`"))
+	}
+	if !podLabelsMatch {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("spec", "template", "metadata", "labels"), template.Spec.Template.Labels, "`selector` does not match template `labels`"))
+	}
+
+	// The name, namespace, selector and replicas are placeholders for what the controller sets.
+	set := &appsv1beta1.CloneSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "cloneset",
+			Namespace:   metav1.NamespaceDefault,
+			Labels:      setLabels,
+			Annotations: template.Annotations,
+		},
+		Spec: *template.Spec.DeepCopy(),
+	}
+	set.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{appsv1beta1.SubSetNameLabelKey: "subset"}}
+	if set.Spec.Template.Labels == nil {
+		set.Spec.Template.Labels = map[string]string{}
+	}
+	set.Spec.Template.Labels[appsv1beta1.SubSetNameLabelKey] = "subset"
+	delete(set.Spec.Template.Labels, appsv1beta1.ControllerRevisionHashLabelKey)
+	// any replicas above 0 gives the same result, and 0 would skip the maxUnavailable and maxSurge checks
+	replicas := int32(1)
+	set.Spec.Replicas = &replicas
+	if set.Spec.UpdateStrategy.RollingUpdate != nil {
+		partition := intstr.FromInt32(0)
+		set.Spec.UpdateStrategy.RollingUpdate.Partition = &partition
+	}
+	// The CloneSet defaults, such as maxUnavailable, are applied by the CloneSet mutating webhook before
+	// validation. Pod template defaults are left out here because ValidateCloneSetV1beta1 applies them
+	// itself when it converts the pod template, and volumeClaimTemplate defaults do not affect validation.
+	defaults.SetDefaultsCloneSetV1beta1(set, false)
+
+	// ValidateCloneSetV1beta1 reports paths from the root of the CloneSet, whose metadata and spec are
+	// the metadata and spec of the template.
+	for _, setErr := range clonesetvalidating.ValidateCloneSetV1beta1(set, nil) {
+		setErr.Field = fldPath.String() + "." + setErr.Field
+		allErrs = append(allErrs, setErr)
+	}
 	return allErrs
 }
 
