@@ -132,6 +132,7 @@ func TestKillContainerWithTCPSocketPreStop(t *testing.T) {
 	tests := []struct {
 		name         string
 		gateDisabled bool
+		noSandbox    bool
 		network      *runtimeapi.PodSandboxNetworkStatus
 		action       v1.TCPSocketAction
 		ports        []v1.ContainerPort
@@ -165,6 +166,12 @@ func TestKillContainerWithTCPSocketPreStop(t *testing.T) {
 			expectedErr: "no IP reported by the sandbox",
 		},
 		{
+			name:        "no ready sandbox",
+			noSandbox:   true,
+			action:      v1.TCPSocketAction{Port: intstr.FromInt32(int32(port))},
+			expectedErr: "no ready sandbox found",
+		},
+		{
 			name:        "connection refused",
 			network:     podNetwork,
 			action:      v1.TCPSocketAction{Port: intstr.FromInt32(int32(closedPort))},
@@ -183,7 +190,11 @@ func TestKillContainerWithTCPSocketPreStop(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			defer utilfeature.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, features.TCPSocketPreStopHook, !tt.gateDisabled)()
 
-			runtime, service, recorder := newTestRuntime(newTestSandbox("sandbox", testPodUID, runtimeapi.PodSandboxState_SANDBOX_READY, 1, tt.network))
+			var sandboxes []*criapitesting.FakePodSandbox
+			if !tt.noSandbox {
+				sandboxes = append(sandboxes, newTestSandbox("sandbox", testPodUID, runtimeapi.PodSandboxState_SANDBOX_READY, 1, tt.network))
+			}
+			runtime, service, recorder := newTestRuntime(sandboxes...)
 			pod := newTestPod(&v1.LifecycleHandler{TCPSocket: &tt.action}, tt.ports...)
 			err := runtime.KillContainer(pod, kubeletcontainer.ContainerID{Type: "containerd", ID: testContainerID}, "app", "", nil)
 			require.NoError(t, err)
@@ -228,6 +239,19 @@ func TestKillContainerWithHTTPGetPreStopOnPodIP(t *testing.T) {
 	default:
 		t.Fatal("expected the preStop hook to send a request to the pod IP")
 	}
+}
+
+func TestKillContainerWithHTTPGetPreStopWithoutSandbox(t *testing.T) {
+	runtime, service, recorder := newTestRuntime()
+	pod := newTestPod(&v1.LifecycleHandler{HTTPGet: &v1.HTTPGetAction{Path: "/stop", Port: intstr.FromInt32(8080)}})
+	err := runtime.KillContainer(pod, kubeletcontainer.ContainerID{Type: "containerd", ID: testContainerID}, "app", "", nil)
+	require.NoError(t, err)
+
+	// the container must be stopped even though the pod IP can not be found
+	assert.Contains(t, service.GetCalls(), "StopContainer")
+	failed := failedHookEvents(recorder)
+	require.Len(t, failed, 1)
+	assert.Contains(t, failed[0], "no ready sandbox found")
 }
 
 func TestGetPodIPs(t *testing.T) {

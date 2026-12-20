@@ -134,8 +134,7 @@ func (m *genericRuntimeManager) runTCPSocketHook(ctx context.Context, pod *v1.Po
 	if err != nil {
 		return err
 	}
-	if err := conn.Close(); err != nil {
-		klog.V(4).ErrorS(err, "Failed to close connection of TCPSocket preStop hook", "pod", klog.KObj(pod), "address", address)
-	}
+	// The hook has succeeded once connected, like the TCPSocket probe of kubelet, which ignores this error too.
+	_ = conn.Close()
 	return nil
 }
