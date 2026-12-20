@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -46,6 +48,7 @@ import (
 	"k8s.io/klog/v2"
 	"k8s.io/kubernetes/pkg/controller"
 	"k8s.io/kubernetes/pkg/controller/history"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
@@ -106,6 +109,48 @@ func TestStatefulSetControllerDeletes(t *testing.T) {
 	if set.Status.Replicas != 0 {
 		t.Errorf("set.Status.Replicas = %v; want 0", set.Status.Replicas)
 	}
+}
+
+func TestStatefulSetControllerRequeuesScaleDownForMinReadySeconds(t *testing.T) {
+	set := newStatefulSetWithVolumes(1, "scale-down", nil, nil)
+	set.Spec.PodManagementPolicy = apps.OrderedReadyPodManagement
+	set.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateStatefulSetStrategy{
+		Partition:       ptr.To[int32](0),
+		MinReadySeconds: ptr.To[int32](60),
+	}
+	ssc, spc := newFakeStatefulSetController(set)
+	defer ssc.queue.ShutDown()
+	require.NoError(t, spc.setsIndexer.Add(set))
+
+	now := time.Now()
+	for i, readyFor := range []time.Duration{time.Minute, 5 * time.Second} {
+		pod := newStatefulSetPod(set, i)
+		pod.Status.Phase = v1.PodRunning
+		pod.Status.Conditions = []v1.PodCondition{{
+			Type:               v1.PodReady,
+			Status:             v1.ConditionTrue,
+			LastTransitionTime: metav1.NewTime(now.Add(-readyFor)),
+		}}
+		require.NoError(t, spc.UpdatePod(pod))
+	}
+
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: set.Namespace, Name: set.Name}}
+	// A status update may trigger another reconcile before the wait expires.
+	for range 2 {
+		result, err := ssc.Reconcile(context.Background(), req)
+		require.NoError(t, err)
+		require.Zero(t, spc.deletePodTracker.requests)
+		require.GreaterOrEqual(t, result.RequeueAfter, time.Until(now.Add(55*time.Second)))
+		require.LessOrEqual(t, result.RequeueAfter, 55*time.Second)
+	}
+
+	_, err := spc.setPodReadyWithMinReadySeconds(set, 1, 60)
+	require.NoError(t, err)
+	result, err := ssc.Reconcile(context.Background(), req)
+	require.NoError(t, err)
+	require.Zero(t, result.RequeueAfter)
+	require.Equal(t, 1, spc.deletePodTracker.requests)
+	require.Equal(t, []string{set.Namespace + "/" + getPodName(set, 0)}, spc.podsIndexer.ListKeys())
 }
 
 func TestStatefulSetControllerRespectsTermination(t *testing.T) {
