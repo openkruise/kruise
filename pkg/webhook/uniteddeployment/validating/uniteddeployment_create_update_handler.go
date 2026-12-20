@@ -66,7 +66,7 @@ func (h *UnitedDeploymentCreateUpdateHandler) Handle(ctx context.Context, req ad
 			return admission.Errored(http.StatusBadRequest, err)
 		}
 
-		validationErrorList := validateUnitedDeploymentV1beta1(obj)
+		validationErrorList := validateUnitedDeploymentWithOldV1beta1(obj, oldObj)
 		updateErrorList := ValidateUnitedDeploymentUpdateV1beta1(obj, oldObj)
 		if allErrs := append(validationErrorList, updateErrorList...); len(allErrs) > 0 {
 			return admission.Errored(http.StatusUnprocessableEntity, allErrs.ToAggregate())
