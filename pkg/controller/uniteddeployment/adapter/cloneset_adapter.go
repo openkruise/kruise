@@ -138,6 +138,13 @@ func (a *CloneSetAdapter) ApplySubsetTemplate(ud *beta1.UnitedDeployment, subset
 		set.Spec.UpdateStrategy.RollingUpdate = &beta1.RollingUpdateCloneSetStrategy{}
 	}
 	set.Spec.UpdateStrategy.RollingUpdate.Partition = util.GetIntOrStrPointer(intstr.FromInt32(partition))
+	// The CloneSet webhook defaults rollingUpdate only for the RollingUpdate type, but the
+	// CloneSet validation checks rollingUpdate for every type and, when replicas > 0,
+	// requires maxUnavailable or maxSurge to be at least 1. For OnDelete, set maxUnavailable
+	// to the same default, so that the subset CloneSet is accepted and keeps the partition.
+	if set.Spec.UpdateStrategy.Type == beta1.OnDeleteCloneSetUpdateStrategyType && set.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable == nil {
+		set.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable = util.GetIntOrStrPointer(intstr.FromString(beta1.DefaultCloneSetMaxUnavailable))
+	}
 
 	if set.Spec.Template.Labels == nil {
 		set.Spec.Template.Labels = map[string]string{}
