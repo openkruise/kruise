@@ -150,7 +150,10 @@ func podPreferredScore(subset *appsv1beta1.WorkloadSpreadSubset, pod *corev1.Pod
 func matchesSubsetRequiredAndToleration(pod *corev1.Pod, node *corev1.Node, subset *appsv1beta1.WorkloadSpreadSubset) (bool, error) {
 	// check toleration
 	tolerations := append(pod.Spec.Tolerations, subset.Tolerations...)
-	if _, hasUntoleratedTaint := schedulecorev1.FindMatchingUntoleratedTaint(node.Spec.Taints, tolerations, nil); hasUntoleratedTaint {
+	filterPredicate := func(t *corev1.Taint) bool {
+		return t.Effect == corev1.TaintEffectNoSchedule || t.Effect == corev1.TaintEffectNoExecute
+	}
+	if _, hasUntoleratedTaint := schedulecorev1.FindMatchingUntoleratedTaint(node.Spec.Taints, tolerations, filterPredicate); hasUntoleratedTaint {
 		return false, nil
 	}
 
