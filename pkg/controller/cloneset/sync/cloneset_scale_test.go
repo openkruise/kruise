@@ -30,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/rand"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -503,6 +504,17 @@ func TestDeletePods(t *testing.T) {
 	}
 	if len(gotPVCs.Items) != 1 || reflect.DeepEqual(gotPVCs.Items[0], pvcs[1]) {
 		t.Fatalf("unexpected pvcs: %v", util.DumpJSON(gotPVCs.Items))
+	}
+}
+
+func TestGetOrGenAvailableIDsBatchCollision(t *testing.T) {
+	// The 54th and 59th five-character IDs from this seed are both "5tx6x".
+	rand.Seed(7996)
+	t.Cleanup(func() { rand.Seed(time.Now().UnixNano()) })
+
+	const replicas = 100
+	if ids := getOrGenAvailableIDs(replicas, nil, nil); ids.Len() != replicas {
+		t.Fatalf("expected %d unique instance IDs, got %d", replicas, ids.Len())
 	}
 }
 
