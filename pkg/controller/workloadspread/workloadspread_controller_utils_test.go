@@ -238,3 +238,25 @@ func TestMatchSubset(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchSubsetUntoleratedTaints(t *testing.T) {
+	for _, tc := range []struct {
+		effect corev1.TaintEffect
+		want   bool
+	}{
+		{corev1.TaintEffectPreferNoSchedule, true},
+		{corev1.TaintEffectNoSchedule, false},
+		{corev1.TaintEffectNoExecute, false},
+	} {
+		t.Run(string(tc.effect), func(t *testing.T) {
+			node := matchNodeDemo.DeepCopy()
+			node.Spec.Taints[0].Effect = tc.effect
+			subset := matchSubsetDemo.DeepCopy()
+			subset.Tolerations = nil
+			got, _, err := matchesSubset(matchPodDemo.DeepCopy(), node, subset, 0)
+			if err != nil || got != tc.want {
+				t.Fatalf("matchesSubset() = %v, %v, want %v, nil", got, err, tc.want)
+			}
+		})
+	}
+}
