@@ -68,6 +68,6 @@ func validate(obj *appsv1alpha1.EphemeralJob) error {
 	// default hostUsers is true
 	hostUsers := true
 	// don't validate EphemeralContainer TargetContainerName
-	allErrs := validateEphemeralContainers(ecs, field.NewPath("ephemeralContainers"), validation.PodValidationOptions{}, hostUsers)
+	allErrs := validateEphemeralContainers(ecs, field.NewPath("spec", "template", "ephemeralContainers"), validation.PodValidationOptions{}, hostUsers)
 	return allErrs.ToAggregate()
 }
