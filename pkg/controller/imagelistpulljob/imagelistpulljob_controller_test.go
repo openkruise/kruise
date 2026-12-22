@@ -50,6 +50,28 @@ func init() {
 	utilruntime.Must(appsv1beta1.AddToScheme(testscheme))
 }
 
+func TestCalculateStatusSortsFailedImages(t *testing.T) {
+	now := metav1.Now()
+	job := &appsv1beta1.ImageListPullJob{}
+	job.Spec.Images = []string{"nginx", "httpd", "busybox"}
+	job.Spec.CompletionPolicy.Type = appsv1beta1.Never
+	children := make(map[string]*appsv1beta1.ImagePullJob)
+	for _, image := range job.Spec.Images {
+		children[image] = &appsv1beta1.ImagePullJob{
+			Spec:   appsv1beta1.ImagePullJobSpec{Image: image},
+			Status: appsv1beta1.ImagePullJobStatus{StartTime: &now, Desired: 1, Failed: 1},
+		}
+	}
+
+	r := ReconcileImageListPullJob{clock: clock.RealClock{}}
+	status := r.calculateStatus(job, children)
+	var failed []string
+	for _, f := range status.FailedImageStatuses {
+		failed = append(failed, f.Name)
+	}
+	assert.Equal(t, []string{"busybox", "httpd", "nginx"}, failed)
+}
+
 func TestReconcile(t *testing.T) {
 	now := metav1.Now()
 	instance := &appsv1beta1.ImageListPullJob{
