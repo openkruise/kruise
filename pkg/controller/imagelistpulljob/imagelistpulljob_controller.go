@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"reflect"
+	"sort"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -289,6 +290,10 @@ func (r *ReconcileImageListPullJob) calculateStatus(job *appsv1beta1.ImageListPu
 			succeeded = succeeded + 1
 		}
 	}
+
+	sort.Slice(failedImageStatuses, func(i, j int) bool {
+		return failedImageStatuses[i].Name < failedImageStatuses[j].Name
+	})
 
 	// 4. status
 	newStatus := &appsv1beta1.ImageListPullJobStatus{
