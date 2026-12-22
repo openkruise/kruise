@@ -429,7 +429,8 @@ func ValidateVolumeClaimTemplateUpdate(c client.Client, sts, oldSts *appsv1beta1
 				return field.ErrorList{field.Invalid(field.NewPath("spec", templateIdStr, "spec", "storageClassName"), *scName, "can not get sc")}
 			}
 		}
-		if sc.AllowVolumeExpansion != nil && !*sc.AllowVolumeExpansion {
+		// an unset allowVolumeExpansion means that expansion is not allowed
+		if sc.AllowVolumeExpansion == nil || !*sc.AllowVolumeExpansion {
 			return field.ErrorList{field.Forbidden(field.NewPath("spec", templateIdStr, "spec", "resources", "requests", "storage"),
 				fmt.Sprintf("storage class %v does not support volume expansion", sc.Name))}
 		}
