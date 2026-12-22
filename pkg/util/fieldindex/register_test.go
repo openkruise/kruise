@@ -279,3 +279,31 @@ func TestIndexImagePullJob(t *testing.T) {
 	}
 	assert.Equal(t, []string{"false"}, IndexImagePullJob(deletedJob), "Expected deleted job to return 'false'")
 }
+
+func TestIndexBroadcastCronJobV1Beta1(t *testing.T) {
+	var index client.IndexerFunc
+	c := &fakeIndexCache{indexFieldFunc: func(_ context.Context, _ client.Object, _ string, extractValue client.IndexerFunc) error {
+		index = extractValue
+		return nil
+	}}
+	assert.NoError(t, indexBroadcastCronJobV1Beta1(c))
+
+	tests := []struct {
+		apiVersion string
+		want       []string
+	}{
+		{apiVersion: appsv1beta1.SchemeGroupVersion.String(), want: []string{"acj"}},
+		{apiVersion: appsv1alpha1.SchemeGroupVersion.String(), want: []string{"acj"}},
+		{apiVersion: "example.com/v1", want: nil},
+	}
+	for _, tt := range tests {
+		isController := true
+		job := &appsv1beta1.BroadcastJob{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{{
+			APIVersion: tt.apiVersion,
+			Kind:       appsv1beta1.AdvancedCronJobKind,
+			Name:       "acj",
+			Controller: &isController,
+		}}}}
+		assert.Equal(t, tt.want, index(job), tt.apiVersion)
+	}
+}
