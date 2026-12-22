@@ -207,12 +207,14 @@ func (r *ReconcileBroadcastJob) Reconcile(_ context.Context, request reconcile.R
 	if job.Status.StartTime == nil {
 		now := metav1.Now()
 		job.Status.StartTime = &now
-		if job.Spec.CompletionPolicy.Type == appsv1beta1.Always &&
-			job.Spec.CompletionPolicy.ActiveDeadlineSeconds != nil {
-			klog.InfoS("BroadcastJob has ActiveDeadlineSeconds, will resync after the deadline", "broadcastJob", klog.KObj(job),
-				"activeDeadlineSeconds", *job.Spec.CompletionPolicy.ActiveDeadlineSeconds)
-			requeueAfter = time.Duration(*job.Spec.CompletionPolicy.ActiveDeadlineSeconds) * time.Second
-		}
+	}
+	// A delayed requeue is lost on controller restart, so schedule the deadline on every reconcile.
+	if job.Spec.CompletionPolicy.Type == appsv1beta1.Always &&
+		job.Spec.CompletionPolicy.ActiveDeadlineSeconds != nil {
+		deadline := time.Duration(*job.Spec.CompletionPolicy.ActiveDeadlineSeconds) * time.Second
+		requeueAfter = max(deadline-time.Since(job.Status.StartTime.Time), 0)
+		klog.V(4).InfoS("BroadcastJob has ActiveDeadlineSeconds, will resync after the deadline", "broadcastJob", klog.KObj(job),
+			"requeueAfter", requeueAfter)
 	}
 
 	if job.Status.Phase == "" {
