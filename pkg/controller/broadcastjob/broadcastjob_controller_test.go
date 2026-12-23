@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
@@ -725,4 +726,24 @@ func TestReconcileJobCreatePodFailedNotCountedAsActive(t *testing.T) {
 	// failed creations must not be counted as active
 	assert.Equal(t, int32(0), retrievedJob.Status.Active)
 	assert.Equal(t, int32(3), retrievedJob.Status.Desired)
+}
+
+// A reconcile after a controller restart must requeue for what is left of the deadline.
+func TestRequeueForActiveDeadlineAfterStart(t *testing.T) {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(appsv1beta1.AddToScheme(scheme))
+	utilruntime.Must(v1.AddToScheme(scheme))
+
+	job := createJob("job-deadline", intstr.FromInt(1))
+	activeDeadline := int64(3600)
+	job.Spec.CompletionPolicy = appsv1beta1.CompletionPolicy{Type: appsv1beta1.Always, ActiveDeadlineSeconds: &activeDeadline}
+	startTime := metav1.NewTime(time.Now().Add(-10 * time.Minute))
+	job.Status.StartTime = &startTime
+
+	reconcileJob := createReconcileJob(scheme, job, createNode("node1"))
+	res, err := reconcileJob.Reconcile(context.TODO(), reconcile.Request{
+		NamespacedName: types.NamespacedName{Name: job.Name, Namespace: job.Namespace},
+	})
+	assert.NoError(t, err)
+	assert.InDelta(t, (50 * time.Minute).Seconds(), res.RequeueAfter.Seconds(), 10)
 }
