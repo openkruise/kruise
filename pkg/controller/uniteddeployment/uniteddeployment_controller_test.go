@@ -462,7 +462,7 @@ func TestCalculateSubsetsStatusForReservedAdaptiveStrategy(t *testing.T) {
 			},
 			expectReservedPods: 1,
 			unschedulable:      true,
-			requeueAfter:       0,
+			requeueAfter:       30 * time.Second,
 			podsToPatch:        1,
 		},
 	}
