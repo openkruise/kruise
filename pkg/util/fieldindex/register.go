@@ -220,8 +220,9 @@ func indexBroadcastCronJobV1Beta1(c cache.Cache) error {
 			return nil
 		}
 
-		// ...make sure it's a AdvancedCronJob...
-		if owner.APIVersion != appsv1beta1.SchemeGroupVersion.String() || owner.Kind != appsv1beta1.AdvancedCronJobKind {
+		// ...make sure it's a AdvancedCronJob (v1alpha1 or v1beta1). Jobs created before an upgrade keep the v1alpha1 owner.
+		if (owner.APIVersion != apiGVStr && owner.APIVersion != appsv1beta1.SchemeGroupVersion.String()) ||
+			owner.Kind != appsv1beta1.AdvancedCronJobKind {
 			return nil
 		}
 
