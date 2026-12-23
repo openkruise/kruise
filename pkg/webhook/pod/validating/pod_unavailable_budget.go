@@ -49,14 +49,17 @@ func (p *PodCreateHandler) podUnavailableBudgetValidatingPod(ctx context.Context
 		if err != nil {
 			return false, "", err
 		}
-		if pubcontrol.GetPodRelatedPubName(newPod) == "" {
-			return true, "", nil
-		}
 		oldPod := &corev1.Pod{}
 		if err = p.Decoder.Decode(
 			admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{Object: req.AdmissionRequest.OldObject}},
 			oldPod); err != nil {
 			return false, "", err
+		}
+		// Read the related-pub annotation from the stored Pod, which is the object the rest of
+		// this branch validates. Reading it from the incoming Pod lets an update that drops the
+		// annotation skip the budget.
+		if pubcontrol.GetPodRelatedPubName(oldPod) == "" {
+			return true, "", nil
 		}
 		// check whether could inplace update
 		canResizeInplace := pubcontrol.PubControl.CanResizeInplace(oldPod, newPod)
