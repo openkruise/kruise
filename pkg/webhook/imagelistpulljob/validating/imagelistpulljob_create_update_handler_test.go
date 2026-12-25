@@ -219,3 +219,86 @@ func TestValidateParallelismV1beta1(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateActiveDeadlineSeconds(t *testing.T) {
+	tests := []struct {
+		name                  string
+		activeDeadlineSeconds *int64
+		timeoutSeconds        *int32
+		expectError           bool
+	}{
+		{
+			name:                  "no activeDeadlineSeconds",
+			activeDeadlineSeconds: nil,
+			timeoutSeconds:        ptr.To[int32](600),
+		},
+		{
+			name:                  "activeDeadlineSeconds greater than timeoutSeconds",
+			activeDeadlineSeconds: ptr.To[int64](1200),
+			timeoutSeconds:        ptr.To[int32](600),
+		},
+		{
+			name:                  "activeDeadlineSeconds equal to timeoutSeconds",
+			activeDeadlineSeconds: ptr.To[int64](600),
+			timeoutSeconds:        ptr.To[int32](600),
+		},
+		{
+			name:                  "activeDeadlineSeconds less than timeoutSeconds",
+			activeDeadlineSeconds: ptr.To[int64](300),
+			timeoutSeconds:        ptr.To[int32](600),
+			expectError:           true,
+		},
+		{
+			name:                  "activeDeadlineSeconds less than default timeoutSeconds",
+			activeDeadlineSeconds: ptr.To[int64](300),
+			timeoutSeconds:        nil,
+			expectError:           true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run("v1alpha1 "+tt.name, func(t *testing.T) {
+			obj := &appsv1alpha1.ImageListPullJob{
+				Spec: appsv1alpha1.ImageListPullJobSpec{
+					Images: []string{"nginx:latest"},
+					ImagePullJobTemplate: appsv1alpha1.ImagePullJobTemplate{
+						CompletionPolicy: appsv1alpha1.CompletionPolicy{
+							Type:                  appsv1alpha1.Always,
+							ActiveDeadlineSeconds: tt.activeDeadlineSeconds,
+						},
+						PullPolicy: &appsv1alpha1.PullPolicy{TimeoutSeconds: tt.timeoutSeconds},
+					},
+				},
+			}
+			err := validate(obj)
+			if (err != nil) != tt.expectError {
+				t.Fatalf("validate() error = %v, expectError %v", err, tt.expectError)
+			}
+			if err != nil && !strings.Contains(err.Error(), "activeDeadlineSeconds must be greater than pullPolicy.timeoutSeconds") {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+
+		t.Run("v1beta1 "+tt.name, func(t *testing.T) {
+			obj := &appsv1beta1.ImageListPullJob{
+				Spec: appsv1beta1.ImageListPullJobSpec{
+					Images: []string{"nginx:latest"},
+					ImagePullJobTemplate: appsv1beta1.ImagePullJobTemplate{
+						CompletionPolicy: appsv1beta1.CompletionPolicy{
+							Type:                  appsv1beta1.Always,
+							ActiveDeadlineSeconds: tt.activeDeadlineSeconds,
+						},
+						PullPolicy: &appsv1beta1.PullPolicy{TimeoutSeconds: tt.timeoutSeconds},
+					},
+				},
+			}
+			err := validateV1beta1(obj)
+			if (err != nil) != tt.expectError {
+				t.Fatalf("validateV1beta1() error = %v, expectError %v", err, tt.expectError)
+			}
+			if err != nil && !strings.Contains(err.Error(), "activeDeadlineSeconds must be greater than pullPolicy.timeoutSeconds") {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
