@@ -3727,6 +3727,67 @@ func TestCloneSet_ConvertTo(t *testing.T) {
 	}
 }
 
+// A v1alpha1 client that reads a CloneSet and writes it back must not change excludePreparingDelete.
+func TestCloneSet_ExcludePreparingDeleteRoundTrip(t *testing.T) {
+	tests := []struct {
+		name    string
+		labels  map[string]string
+		exclude bool
+	}{
+		{
+			name:    "enabled by the v1beta1 field",
+			labels:  map[string]string{"app": "test"},
+			exclude: true,
+		},
+		{
+			name:    "enabled by the v1beta1 field without labels",
+			exclude: true,
+		},
+		{
+			name:    "enabled by the v1alpha1 label",
+			labels:  map[string]string{CloneSetScalingExcludePreparingDeleteKey: "true"},
+			exclude: true,
+		},
+		{
+			name:    "enabled by the v1beta1 field while the v1alpha1 label is false",
+			labels:  map[string]string{CloneSetScalingExcludePreparingDeleteKey: "false"},
+			exclude: true,
+		},
+		{
+			name:    "disabled in v1beta1 while the v1alpha1 label is still present",
+			labels:  map[string]string{"app": "test", CloneSetScalingExcludePreparingDeleteKey: "true"},
+			exclude: false,
+		},
+		{
+			name:    "disabled",
+			labels:  map[string]string{"app": "test"},
+			exclude: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stored := &v1beta1.CloneSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-cs", Labels: tt.labels},
+				Spec: v1beta1.CloneSetSpec{
+					ScaleStrategy: v1beta1.CloneSetScaleStrategy{ExcludePreparingDelete: tt.exclude},
+				},
+			}
+			original := stored.DeepCopy()
+
+			served := &CloneSet{}
+			assert.NoError(t, served.ConvertFrom(stored))
+			assert.Equal(t, original, stored, "ConvertFrom must not modify the source object")
+			assert.Equal(t, tt.exclude, served.Labels[CloneSetScalingExcludePreparingDeleteKey] == "true")
+
+			written := &v1beta1.CloneSet{}
+			assert.NoError(t, served.ConvertTo(written))
+			assert.Equal(t, tt.exclude, written.Spec.ScaleStrategy.ExcludePreparingDelete)
+			assert.Equal(t, tt.labels["app"], written.Labels["app"])
+		})
+	}
+}
+
 func TestCloneSet_ConvertFrom(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -3807,7 +3868,10 @@ func TestCloneSet_ConvertFrom(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-cs",
 					Namespace: "default",
-					Labels:    map[string]string{"app": "test"},
+					Labels: map[string]string{
+						"app":                                    "test",
+						CloneSetScalingExcludePreparingDeleteKey: "true",
+					},
 				},
 				Spec: CloneSetSpec{
 					Replicas: int32Ptr(5),
@@ -3901,6 +3965,7 @@ func TestCloneSet_ConvertFrom(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-cs-exclude",
 					Namespace: "default",
+					Labels:    map[string]string{CloneSetScalingExcludePreparingDeleteKey: "true"},
 				},
 				Spec: CloneSetSpec{
 					Replicas: int32Ptr(3),
