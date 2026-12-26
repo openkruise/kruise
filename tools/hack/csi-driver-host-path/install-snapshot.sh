@@ -1,3 +1,7 @@
+#!/usr/bin/env bash
+
+set -e
+
 # Apply VolumeSnapshot CRDs
 kubectl apply -f snapshot/snapshot.storage.k8s.io_volumesnapshotclasses.yaml
 kubectl apply -f snapshot/snapshot.storage.k8s.io_volumesnapshotcontents.yaml
