@@ -1365,3 +1365,74 @@ func TestValidateReserveOrdinals(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateReserveOrdinalsErrors(t *testing.T) {
+	spec := &appsv1beta1.StatefulSetSpec{
+		ReserveOrdinals: []intstr.IntOrString{
+			intstr.FromInt32(0),
+			intstr.FromInt32(-1),
+			intstr.FromString("1-3"),
+			intstr.FromString("12"),
+			intstr.FromString("5-2"),
+		},
+	}
+
+	errs := validateReserveOrdinals(spec, field.NewPath("spec"))
+
+	type fieldError struct {
+		errType field.ErrorType
+		field   string
+		value   interface{}
+	}
+	var actual []fieldError
+	for _, err := range errs {
+		actual = append(actual, fieldError{err.Type, err.Field, err.BadValue})
+	}
+	assert.Equal(t, []fieldError{
+		{field.ErrorTypeInvalid, "spec.reserveOrdinals[1]", int32(-1)},
+		{field.ErrorTypeInvalid, "spec.reserveOrdinals[3]", "12"},
+		{field.ErrorTypeInvalid, "spec.reserveOrdinals[4]", "5-2"},
+	}, actual)
+}
+
+func TestValidateUnorderedUpdatePodManagementPolicy(t *testing.T) {
+	tests := []struct {
+		policy        apps.PodManagementPolicyType
+		expectedTypes []field.ErrorType
+	}{
+		{policy: apps.ParallelPodManagement},
+		{policy: apps.OrderedReadyPodManagement, expectedTypes: []field.ErrorType{field.ErrorTypeForbidden}},
+	}
+
+	for _, test := range tests {
+		t.Run(string(test.policy), func(t *testing.T) {
+			spec := &appsv1beta1.StatefulSetSpec{
+				PodManagementPolicy: test.policy,
+				UpdateStrategy: appsv1beta1.StatefulSetUpdateStrategy{
+					RollingUpdate: &appsv1beta1.RollingUpdateStatefulSetStrategy{
+						UnorderedUpdate: &appsv1beta1.UnorderedUpdateStrategy{},
+					},
+				},
+			}
+
+			errs := validateRollingUpdateStatefulSetStrategyTypeUnorderedUpdate(spec, field.NewPath("spec"))
+
+			var actualTypes []field.ErrorType
+			for _, err := range errs {
+				actualTypes = append(actualTypes, err.Type)
+				assert.Equal(t, "spec.updateStrategy.rollingUpdate.unorderedUpdate", err.Field)
+			}
+			assert.Equal(t, test.expectedTypes, actualTypes)
+		})
+	}
+}
+
+func TestValidateMaxUnavailableFieldReportsInput(t *testing.T) {
+	maxUnavailable := intstr.FromString("0%")
+	spec := &appsv1beta1.StatefulSetSpec{PodManagementPolicy: apps.ParallelPodManagement}
+
+	errs := validateMaxUnavailableField(&maxUnavailable, spec, field.NewPath("spec", "scaleStrategy", "maxUnavailable"))
+
+	assert.Len(t, errs, 1)
+	assert.Equal(t, &maxUnavailable, errs[0].BadValue)
+}
