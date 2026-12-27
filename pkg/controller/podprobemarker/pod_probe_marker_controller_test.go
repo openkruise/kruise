@@ -2088,3 +2088,101 @@ func TestMarkerServerlessPod(t *testing.T) {
 	}
 
 }
+
+func TestRemovePodProbeFromNodePodProbe(t *testing.T) {
+	containerProbe := func(name string) appsv1alpha1.ContainerProbe {
+		return appsv1alpha1.ContainerProbe{
+			Name:          name,
+			ContainerName: "main",
+			Probe: appsv1alpha1.ContainerProbeSpec{
+				Probe: corev1.Probe{
+					ProbeHandler: corev1.ProbeHandler{
+						Exec: &corev1.ExecAction{
+							Command: []string{"/bin/sh", "-c", "/healthy.sh"},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	cases := []struct {
+		name         string
+		ppmNamespace string
+		ppmName      string
+		nodePodProbe *appsv1alpha1.NodePodProbe
+		expectSpec   appsv1alpha1.NodePodProbeSpec
+	}{
+		{
+			name:         "keep probes of other podProbeMarkers whose name ends with the removed one",
+			ppmNamespace: "ns-1",
+			ppmName:      "healthz",
+			nodePodProbe: &appsv1alpha1.NodePodProbe{
+				ObjectMeta: metav1.ObjectMeta{Name: "node-1"},
+				Spec: appsv1alpha1.NodePodProbeSpec{
+					PodProbes: []appsv1alpha1.PodProbe{
+						{
+							Name:      "pod-1",
+							Namespace: "ns-1",
+							UID:       "pod-1-uid",
+							Probes: []appsv1alpha1.ContainerProbe{
+								containerProbe("healthz#check"),
+								containerProbe("app-healthz#check"),
+							},
+						},
+					},
+				},
+			},
+			expectSpec: appsv1alpha1.NodePodProbeSpec{
+				PodProbes: []appsv1alpha1.PodProbe{
+					{
+						Name:      "pod-1",
+						Namespace: "ns-1",
+						UID:       "pod-1-uid",
+						Probes: []appsv1alpha1.ContainerProbe{
+							containerProbe("app-healthz#check"),
+						},
+					},
+				},
+			},
+		},
+		{
+			name:         "drop the pod probe when the removed podProbeMarker owns all of its probes",
+			ppmNamespace: "ns-1",
+			ppmName:      "healthz",
+			nodePodProbe: &appsv1alpha1.NodePodProbe{
+				ObjectMeta: metav1.ObjectMeta{Name: "node-1"},
+				Spec: appsv1alpha1.NodePodProbeSpec{
+					PodProbes: []appsv1alpha1.PodProbe{
+						{
+							Name:      "pod-1",
+							Namespace: "ns-1",
+							UID:       "pod-1-uid",
+							Probes: []appsv1alpha1.ContainerProbe{
+								containerProbe("healthz#check"),
+							},
+						},
+					},
+				},
+			},
+			expectSpec: appsv1alpha1.NodePodProbeSpec{},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(tc.nodePodProbe).Build()
+			r := &ReconcilePodProbeMarker{Client: fakeClient}
+			if err := r.removePodProbeFromNodePodProbe(tc.ppmNamespace, tc.ppmName, tc.nodePodProbe.Name); err != nil {
+				t.Fatalf("removePodProbeFromNodePodProbe failed: %v", err)
+			}
+			npp := &appsv1alpha1.NodePodProbe{}
+			if err := fakeClient.Get(context.TODO(), client.ObjectKey{Name: tc.nodePodProbe.Name}, npp); err != nil {
+				t.Fatalf("get NodePodProbe failed: %v", err)
+			}
+			if !reflect.DeepEqual(tc.expectSpec, npp.Spec) {
+				t.Errorf("expect: %s, but: %s", util.DumpJSON(tc.expectSpec), util.DumpJSON(npp.Spec))
+			}
+		})
+	}
+}
