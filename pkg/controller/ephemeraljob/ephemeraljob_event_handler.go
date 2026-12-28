@@ -1,3 +1,19 @@
+/*
+Copyright 2026 The Kruise Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package ephemeraljob
 
 import (
@@ -8,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
+	kubecontroller "k8s.io/kubernetes/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -36,7 +53,8 @@ func (e *podHandler) Update(ctx context.Context, evt event.TypedUpdateEvent[*cor
 		return
 	}
 
-	if reflect.DeepEqual(curPod.Status.EphemeralContainerStatuses, oldPod.Status.EphemeralContainerStatuses) {
+	if kubecontroller.IsPodActive(oldPod) == kubecontroller.IsPodActive(curPod) &&
+		reflect.DeepEqual(curPod.Status.EphemeralContainerStatuses, oldPod.Status.EphemeralContainerStatuses) {
 		return
 	}
 
@@ -95,11 +113,10 @@ func (e *ejobHandler) Update(ctx context.Context, evt event.TypedUpdateEvent[*ap
 		return
 	}
 
-	// only update these fields
-	if oldEJob.Spec.TTLSecondsAfterFinished != curEJob.Spec.TTLSecondsAfterFinished ||
-		oldEJob.Spec.Paused != curEJob.Spec.Paused || oldEJob.Spec.Parallelism != curEJob.Spec.Parallelism ||
-		oldEJob.Spec.Replicas != curEJob.Spec.Replicas {
-		klog.V(3).InfoS("Observed updated Spec for EphemeralJob", "ephemeralJob", klog.KObj(curEJob))
+	// Reconcile once on completion to schedule TTL cleanup, even when the spec is unchanged.
+	if (oldEJob.Status.CompletionTime == nil && curEJob.Status.CompletionTime != nil) ||
+		!reflect.DeepEqual(oldEJob.Spec, curEJob.Spec) {
+		klog.V(3).InfoS("Observed updated EphemeralJob", "ephemeralJob", klog.KObj(curEJob))
 		q.Add(reconcile.Request{NamespacedName: types.NamespacedName{Namespace: curEJob.Namespace, Name: curEJob.Name}})
 	}
 }

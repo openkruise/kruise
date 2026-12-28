@@ -1,3 +1,19 @@
+/*
+Copyright 2026 The Kruise Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package ephemeraljob
 
 import (
@@ -8,6 +24,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/klog/v2"
+	"k8s.io/utils/ptr"
 
 	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
 	"github.com/openkruise/kruise/pkg/controller/ephemeraljob/econtainer"
@@ -113,29 +130,23 @@ func isCreatedByEJob(jobUid string, container v1.EphemeralContainer) bool {
 	return false
 }
 
-func getSyncPods(job *appsv1alpha1.EphemeralJob, pods []*v1.Pod) (toCreate, toUpdate, toDelete []*v1.Pod) {
-	eContainersMap, empty := getEphemeralContainersMaps(job.Spec.Template.EphemeralContainers)
-	if empty {
-		return
+func getPodsToCreate(job *appsv1alpha1.EphemeralJob, pods []*v1.Pod) []*v1.Pod {
+	available := int(ptr.Deref(job.Spec.Parallelism, 1)) - int(job.Status.Running)
+	if available <= 0 || len(job.Spec.Template.EphemeralContainers) == 0 {
+		return nil
 	}
+	control := econtainer.New(job)
+	var toCreate []*v1.Pod
 	for _, pod := range pods {
-		if len(pod.Spec.EphemeralContainers) == 0 {
-			toCreate = append(toCreate, pod)
+		if exists, _ := control.ContainsEphemeralContainer(pod); exists {
 			continue
 		}
-
-		isAddToPod := true
-		for _, c := range pod.Spec.EphemeralContainers {
-			if _, ok := eContainersMap[c.Name]; ok && isCreatedByEJob(string(job.UID), c) {
-				isAddToPod = false
-				break
-			}
-		}
-		if isAddToPod {
-			toCreate = append(toCreate, pod)
+		toCreate = append(toCreate, pod)
+		if len(toCreate) == available {
+			break
 		}
 	}
-	return
+	return toCreate
 }
 
 func calculateEphemeralContainerStatus(job *appsv1alpha1.EphemeralJob, pods []*v1.Pod) error {
@@ -237,32 +248,4 @@ func parseEphemeralContainerStatus(status *v1.ContainerStatus) ephemeralContaine
 	}
 
 	return UnknownStatus
-}
-
-func hasEphemeralContainerFinalizer(finalizers []string) bool {
-	if len(finalizers) == 0 {
-		return false
-	}
-
-	for _, f := range finalizers {
-		if f == EphemeralContainerFinalizer {
-			return true
-		}
-	}
-
-	return false
-}
-
-func deleteEphemeralContainerFinalizer(finalizers []string, finalizer string) []string {
-	if len(finalizers) == 0 {
-		return finalizers
-	}
-
-	for i, f := range finalizers {
-		if f == finalizer {
-			finalizers = append(finalizers[:i], finalizers[i+1:]...)
-		}
-	}
-
-	return finalizers
 }
