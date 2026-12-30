@@ -1046,7 +1046,7 @@ func (ssc *defaultStatefulSetControl) processCondemned(ctx context.Context, set 
 		logger.V(4).Info("StatefulSet is waiting for Pod to be Available prior to scale down",
 			"statefulSet", klog.KObj(set), "pod", klog.KObj(firstUnhealthyPod))
 		if waitTime > 0 {
-			durationStore.Push(getStatefulSetKey(condemned[i]), waitTime)
+			durationStore.Push(getStatefulSetKey(set), waitTime)
 		}
 		return true, nil
 	}
