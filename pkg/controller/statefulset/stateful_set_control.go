@@ -471,8 +471,10 @@ func (ssc *defaultStatefulSetControl) updateStatefulSet(
 	if err != nil {
 		return &status, err
 	}
+	// All phases share the same Pod snapshot, which does not reflect deletions started in this sync.
+	handledPods := sets.NewString()
 	processReplicaFn := func(i int) (bool, bool, error) {
-		return ssc.processReplica(ctx, set, updateSet, monotonic, replicas, i, &status, scaleMaxUnavailable)
+		return ssc.processReplica(ctx, set, updateSet, monotonic, replicas, i, &status, scaleMaxUnavailable, handledPods)
 	}
 	if shouldExit, err := runForAllWithBreak(replicas, processReplicaFn, monotonic); shouldExit || err != nil {
 		ssc.updatePVCStatus(&status, set, replicas)
@@ -522,7 +524,7 @@ func (ssc *defaultStatefulSetControl) updateStatefulSet(
 	}
 
 	return ssc.rollingUpdateStatefulsetPods(
-		set, &status, currentRevision, updateRevision, revisions, pods, replicas, minReadySeconds,
+		set, &status, currentRevision, updateRevision, revisions, pods, replicas, minReadySeconds, handledPods,
 	)
 }
 
@@ -535,6 +537,7 @@ func (ssc *defaultStatefulSetControl) rollingUpdateStatefulsetPods(
 	pods []*v1.Pod,
 	replicas []*v1.Pod,
 	minReadySeconds int32,
+	handledPods sets.String,
 ) (*appsv1beta1.StatefulSetStatus, error) {
 
 	// If update expectations have not satisfied yet, skip updating pods
@@ -546,7 +549,7 @@ func (ssc *defaultStatefulSetControl) rollingUpdateStatefulsetPods(
 	// refresh states for all pods
 	var modified bool
 	for _, pod := range pods {
-		if pod == nil {
+		if pod == nil || handledPods.Has(pod.Name) {
 			continue
 		}
 		refreshed, duration, err := ssc.refreshPodState(set, pod, updateRevision.Name)
@@ -626,8 +629,7 @@ func (ssc *defaultStatefulSetControl) rollingUpdateStatefulsetPods(
 
 	// handle specified deleted pod under maxUnavailable constrain
 	// NOTE: specified deletion is not constraint by partition setting
-	specifiedDeletedPods, err := ssc.handleSpecifiedDeletedPods(set, status, currentRevision, updateRevision, replicas, maxUnavailable, unavailablePods)
-	if err != nil {
+	if err := ssc.handleSpecifiedDeletedPods(set, status, currentRevision, updateRevision, replicas, maxUnavailable, unavailablePods, handledPods); err != nil {
 		return status, err
 	}
 
@@ -681,7 +683,7 @@ func (ssc *defaultStatefulSetControl) rollingUpdateStatefulsetPods(
 		}
 
 		// delete the Pod if it is not already terminating and does not match the update revision.
-		if !specifiedDeletedPods.Has(replicas[target].Name) && !isTerminating(replicas[target]) {
+		if !handledPods.Has(replicas[target].Name) && !isTerminating(replicas[target]) {
 			// todo validate in-place for pub
 			inplacing, inplaceUpdateErr := ssc.inPlaceUpdatePod(set, replicas[target], updateRevision, revisions)
 			if inplaceUpdateErr != nil {
@@ -716,10 +718,12 @@ func (ssc *defaultStatefulSetControl) handleSpecifiedDeletedPods(
 	updateRevision *apps.ControllerRevision,
 	replicas []*v1.Pod,
 	maxUnavailable int,
-	unavailablePods sets.String) (sets.String, error) {
-	specifiedDeletedPods := sets.NewString()
+	unavailablePods, handledPods sets.String) error {
 	for target := len(replicas) - 1; target >= 0; target-- {
 		if replicas[target] == nil || !specifieddelete.IsSpecifiedDelete(replicas[target]) {
+			continue
+		}
+		if isTerminating(replicas[target]) || handledPods.Has(replicas[target].Name) {
 			continue
 		}
 		// the unavailable pods count exceed the maxUnavailable and the target is available, so we can't process it,
@@ -733,9 +737,9 @@ func (ssc *defaultStatefulSetControl) handleSpecifiedDeletedPods(
 			continue
 		}
 
-		specifiedDeletedPods.Insert(replicas[target].Name)
+		handledPods.Insert(replicas[target].Name)
 		if _, actualDeleting, err := ssc.deletePod(set, replicas[target]); err != nil {
-			return specifiedDeletedPods, err
+			return err
 		} else if actualDeleting {
 			// if actual deleted, update revision count in status
 			if getPodRevision(replicas[target]) == currentRevision.Name {
@@ -747,7 +751,7 @@ func (ssc *defaultStatefulSetControl) handleSpecifiedDeletedPods(
 		// mark target as unavailable because it's deleting or pre-deleting
 		unavailablePods.Insert(replicas[target].Name)
 	}
-	return specifiedDeletedPods, nil
+	return nil
 }
 
 func (ssc *defaultStatefulSetControl) deletePod(set *appsv1beta1.StatefulSet, pod *v1.Pod) (modified, actualDeleting bool, err error) {
@@ -1083,7 +1087,7 @@ func (ssc *defaultStatefulSetControl) processReplica(
 	replicas []*v1.Pod,
 	i int,
 	status *appsv1beta1.StatefulSetStatus,
-	scaleMaxUnavailable *int) (bool, bool, error) {
+	scaleMaxUnavailable *int, handledPods sets.String) (bool, bool, error) {
 	minReadySeconds := getMinReadySeconds(set)
 	logger := klog.FromContext(ctx)
 
@@ -1096,17 +1100,18 @@ func (ssc *defaultStatefulSetControl) processReplica(
 	// container, not by the reason for pod termination. We should restart the pod
 	// regardless of the exit code.
 	if isFailed(replicas[i]) || isSucceeded(replicas[i]) {
-		if decreaseAndCheckMaxUnavailable(scaleMaxUnavailable) {
-			// We must wait for pods to finish terminating or we violate max scale
-			return false, true, nil
-		}
-		if replicas[i].DeletionTimestamp == nil {
+		handledPods.Insert(replicas[i].Name)
+		if !isTerminating(replicas[i]) {
 			if _, _, err := ssc.deletePod(set, replicas[i]); err != nil {
 				return true, false, err
 			}
 		}
-		// Continue with next pods (unless monotonic)
-		return true, false, nil
+		if monotonic {
+			return true, false, nil
+		}
+		// A terminal Pod is already unavailable. Count it after starting cleanup
+		// so the last slot only blocks scaling subsequent replicas.
+		return false, decreaseAndCheckMaxUnavailable(scaleMaxUnavailable), nil
 	}
 	// If we find a Pod that has not been created we create the Pod
 	if !isCreated(replicas[i]) {

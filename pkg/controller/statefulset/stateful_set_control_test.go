@@ -2370,6 +2370,43 @@ func TestStatefulSetControlRollingUpdateWithSpecifiedDelete(t *testing.T) {
 	assert.Equal(t, pods[3].Spec.Containers[0].Image, "foo")
 }
 
+func TestStatefulSetControlRetriesSpecifiedDeleteAfterError(t *testing.T) {
+	set := burst(newStatefulSet(1))
+	// Exclude the Pod from rolling updates so only specified deletion can remove it.
+	set.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateStatefulSetStrategy{
+		Partition: ptr.To(*set.Spec.Replicas),
+	}
+	om, _, ssc, stop := setupController(fake.NewSimpleClientset(), kruisefake.NewSimpleClientset(set))
+	defer close(stop)
+
+	pod := newStatefulSetPod(set, 0)
+	pod.Status.Phase = v1.PodRunning
+	pod.Labels[appsv1alpha1.SpecifiedDeleteKey] = "true"
+	if err := om.UpdatePod(pod); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	deleteErr := apierrors.NewServiceUnavailable("API server unavailable")
+	om.SetDeleteStatefulPodError(deleteErr, 0)
+	err := ssc.UpdateStatefulSet(ctx, set, []*v1.Pod{pod})
+	assert.ErrorIs(t, err, deleteErr)
+	assert.Equal(t, 1, om.deletePodTracker.requests)
+	remaining, err := om.GetPod(set.Namespace, pod.Name)
+	if err != nil {
+		t.Fatalf("expected Pod to remain after failed deletion: %v", err)
+	}
+
+	// A failed attempt must not suppress the retry on the next sync.
+	if err := ssc.UpdateStatefulSet(ctx, set, []*v1.Pod{remaining}); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, 2, om.deletePodTracker.requests)
+	if _, err := om.GetPod(set.Namespace, pod.Name); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected Pod to be deleted on retry, got %v", err)
+	}
+}
+
 func TestStatefulSetControlInPlaceUpdate(t *testing.T) {
 	set := burst(newStatefulSet(3))
 	var partition int32 = 1
@@ -4586,6 +4623,220 @@ func newRevisionOrDie(set *appsv1beta1.StatefulSet, revision int64) *apps.Contro
 		panic(err)
 	}
 	return rev
+}
+
+func TestTerminalPodWithScaleMaxUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		policy      apps.PodManagementPolicyType
+		phase       v1.PodPhase
+		terminating bool
+		rollout     bool
+		specified   bool
+		refresh     bool
+	}{
+		{name: "failed", policy: apps.ParallelPodManagement, phase: v1.PodFailed},
+		{name: "succeeded", policy: apps.ParallelPodManagement, phase: v1.PodSucceeded},
+		{name: "already terminating", policy: apps.ParallelPodManagement, phase: v1.PodFailed, terminating: true},
+		{name: "ordered ready", policy: apps.OrderedReadyPodManagement, phase: v1.PodFailed},
+		{name: "rolling update", policy: apps.ParallelPodManagement, phase: v1.PodFailed, rollout: true},
+		{name: "specified delete", policy: apps.ParallelPodManagement, phase: v1.PodFailed, specified: true},
+		{name: "specified delete during rollout", policy: apps.ParallelPodManagement, phase: v1.PodSucceeded, rollout: true, specified: true},
+		{name: "specified delete while terminating", policy: apps.ParallelPodManagement, phase: v1.PodFailed, terminating: true, specified: true},
+		{name: "missing in-place readiness condition", policy: apps.ParallelPodManagement, phase: v1.PodFailed, refresh: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set := newStatefulSet(2)
+			set.Spec.PodManagementPolicy = tc.policy
+			set.Spec.ScaleStrategy = &appsv1beta1.StatefulSetScaleStrategy{
+				MaxUnavailable: ptr.To(intstr.FromInt32(1)),
+			}
+			if tc.refresh {
+				set.Spec.Template.Spec.ReadinessGates = []v1.PodReadinessGate{{ConditionType: appspub.InPlaceUpdateReady}}
+			}
+			om, _, ssc, stop := setupController(fake.NewSimpleClientset(), kruisefake.NewSimpleClientset(set))
+			defer close(stop)
+			ctx := context.Background()
+			if err := ssc.UpdateStatefulSet(ctx, set, nil); err != nil {
+				t.Fatal(err)
+			}
+			set, err := om.setsLister.StatefulSets(set.Namespace).Get(set.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pod, err := om.GetPod(set.Namespace, getPodName(set, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assert.Equal(t, set.Status.UpdateRevision, getPodRevision(pod))
+			pod = pod.DeepCopy()
+			pod.Status.Phase = tc.phase
+			if tc.rollout {
+				set = set.DeepCopy()
+				set.Spec.Template.Spec.Containers[0].Image = "nginx:next"
+				set.Generation++
+			}
+			if tc.specified {
+				pod.Labels[appsv1alpha1.SpecifiedDeleteKey] = "true"
+			}
+			if tc.terminating {
+				pod.DeletionTimestamp = ptr.To(metav1.Now())
+			}
+			if err := om.UpdatePod(pod); err != nil {
+				t.Fatal(err)
+			}
+
+			// The terminal Pod consumes the only slot, so Pod 1 must wait.
+			if err := ssc.UpdateStatefulSet(ctx, set, []*v1.Pod{pod}); err != nil {
+				t.Fatal(err)
+			}
+			assert.Equal(t, 1, om.createPodTracker.requests, "scaling must stop at the limit")
+			if tc.terminating {
+				assert.Zero(t, om.deletePodTracker.requests, "do not delete a terminating Pod again")
+				return
+			}
+			assert.Equal(t, 1, om.deletePodTracker.requests, "terminal Pod should be deleted exactly once")
+			if _, err := om.GetPod(set.Namespace, pod.Name); !apierrors.IsNotFound(err) {
+				t.Fatalf("expected terminal Pod to be deleted, got %v", err)
+			}
+
+			if err := ssc.UpdateStatefulSet(ctx, set, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := om.GetPod(set.Namespace, pod.Name); err != nil {
+				t.Fatalf("expected replacement Pod: %v", err)
+			}
+			assert.Equal(t, 2, om.createPodTracker.requests, "only the replacement Pod should be created")
+			if _, err := om.GetPod(set.Namespace, getPodName(set, 1)); !apierrors.IsNotFound(err) {
+				t.Fatalf("expected Pod 1 to remain absent, got %v", err)
+			}
+		})
+	}
+}
+
+func TestTerminalPodWithRemainingScaleBudget(t *testing.T) {
+	set := burst(newStatefulSet(3))
+	set.Spec.ScaleStrategy = &appsv1beta1.StatefulSetScaleStrategy{
+		MaxUnavailable: ptr.To(intstr.FromInt32(2)),
+	}
+	// Isolate terminal Pod cleanup from rolling updates.
+	set.Spec.UpdateStrategy.Type = apps.OnDeleteStatefulSetStrategyType
+	om, _, ssc, stop := setupController(fake.NewSimpleClientset(), kruisefake.NewSimpleClientset(set))
+	defer close(stop)
+
+	// Pod 0 is stuck terminating and consumes the first slot.
+	terminating := newStatefulSetPod(set, 0)
+	terminating.Status.Phase = v1.PodSucceeded
+	terminating.DeletionTimestamp = ptr.To(metav1.Now())
+	failed := newStatefulSetPod(set, 1)
+	failed.Status.Phase = v1.PodFailed
+	pods := []*v1.Pod{terminating, failed}
+	for _, pod := range pods {
+		if err := om.UpdatePod(pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Pod 1 must be deleted even though it consumes the last slot. Pod 2 must wait.
+	ctx := context.Background()
+	if err := ssc.UpdateStatefulSet(ctx, set, pods); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, 1, om.deletePodTracker.requests)
+	assert.Zero(t, om.createPodTracker.requests)
+	if _, err := om.GetPod(set.Namespace, failed.Name); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected %s to be deleted, got %v", failed.Name, err)
+	}
+
+	// Pod 0 is still terminating, but there is room to replace Pod 1.
+	if err := ssc.UpdateStatefulSet(ctx, set, []*v1.Pod{terminating}); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, 1, om.deletePodTracker.requests)
+	assert.Equal(t, 1, om.createPodTracker.requests)
+	if _, err := om.GetPod(set.Namespace, failed.Name); err != nil {
+		t.Fatalf("expected replacement for %s: %v", failed.Name, err)
+	}
+}
+
+func TestTerminalPodCleanupWithSpecifiedDeleteAfterScaleLimit(t *testing.T) {
+	set := burst(newStatefulSet(3))
+	set.Spec.ScaleStrategy = &appsv1beta1.StatefulSetScaleStrategy{
+		MaxUnavailable: ptr.To(intstr.FromInt32(1)),
+	}
+	// Exclude all Pods from rolling updates so only specified deletion can act after the break.
+	set.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateStatefulSetStrategy{
+		Partition: ptr.To(*set.Spec.Replicas),
+	}
+	om, _, ssc, stop := setupController(fake.NewSimpleClientset(), kruisefake.NewSimpleClientset(set))
+	defer close(stop)
+
+	// Cleanup reaches only Pod 0. Specified deletion must handle Pod 1 and skip Pod 2.
+	pods := []*v1.Pod{newStatefulSetPod(set, 0), newStatefulSetPod(set, 1), newStatefulSetPod(set, 2)}
+	pods[2].DeletionTimestamp = ptr.To(metav1.Now())
+	for _, pod := range pods {
+		pod.Status.Phase = v1.PodFailed
+		pod.Labels[appsv1alpha1.SpecifiedDeleteKey] = "true"
+		if err := om.UpdatePod(pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ssc.UpdateStatefulSet(context.Background(), set, pods); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, 2, om.deletePodTracker.requests)
+	for _, pod := range pods[:2] {
+		if _, err := om.GetPod(set.Namespace, pod.Name); !apierrors.IsNotFound(err) {
+			t.Fatalf("expected %s to be deleted, got %v", pod.Name, err)
+		}
+	}
+	if _, err := om.GetPod(set.Namespace, pods[2].Name); err != nil {
+		t.Fatalf("expected terminating Pod to remain: %v", err)
+	}
+}
+
+func TestTerminalPodPreDeleteDuringInPlaceUpdate(t *testing.T) {
+	set := burst(newStatefulSet(1))
+	set.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateStatefulSetStrategy{
+		Partition:       ptr.To(int32(0)),
+		PodUpdatePolicy: appsv1beta1.InPlaceIfPossiblePodUpdateStrategyType,
+	}
+	set.Spec.Lifecycle = &appspub.Lifecycle{
+		PreDelete:     &appspub.LifecycleHook{LabelsHandler: map[string]string{"hold": "true"}},
+		InPlaceUpdate: &appspub.LifecycleHook{LabelsHandler: map[string]string{"hold": "true"}},
+	}
+	set.Spec.Template.Spec.ReadinessGates = []v1.PodReadinessGate{{ConditionType: appspub.InPlaceUpdateReady}}
+	om, _, ssc, stop := setupController(fake.NewSimpleClientset(), kruisefake.NewSimpleClientset(set))
+	defer close(stop)
+	ctx := context.Background()
+	if err := ssc.UpdateStatefulSet(ctx, set, nil); err != nil {
+		t.Fatal(err)
+	}
+	pod, err := om.GetPod(set.Namespace, getPodName(set, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod = pod.DeepCopy()
+	pod.Status.Phase = v1.PodFailed
+	pod.Status.Conditions = []v1.PodCondition{{Type: appspub.InPlaceUpdateReady, Status: v1.ConditionTrue}}
+	pod.Labels["hold"] = "true"
+	if err := om.UpdatePod(pod); err != nil {
+		t.Fatal(err)
+	}
+
+	// The in-place update hook must not overwrite the pending deletion.
+	set = set.DeepCopy()
+	set.Spec.Template.Spec.Containers[0].Image = "nginx:next"
+	set.Generation++
+	if err := ssc.UpdateStatefulSet(ctx, set, []*v1.Pod{pod}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := om.GetPod(set.Namespace, pod.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Zero(t, om.deletePodTracker.requests)
+	assert.Equal(t, appspub.LifecycleStatePreparingDelete, lifecycle.GetPodLifecycleState(got))
 }
 
 func TestScaleUpWithMaxUnavailable(t *testing.T) {
