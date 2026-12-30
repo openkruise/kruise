@@ -429,6 +429,17 @@ func calculateSubsetsStatusForReservedAdaptiveStrategy(name string, subset *Subs
 		subset.Status.UnschedulableStatus.Unschedulable = true
 		status.SetCondition(appsv1beta1.UnitedDeploymentSubsetSchedulable, corev1.ConditionFalse, "reschedule",
 			"reserved pods found")
+	} else if subset.Status.UnschedulableStatus.MarkedAsUnschedulable && len(subset.Spec.SubsetPods) == 0 && subset.Spec.Replicas > 0 {
+		// The subset was unschedulable and all its Pods are transiently absent (e.g. being recreated
+		// by a ReCreate update) while it still expects replicas. There is no evidence of recovery, so
+		// keep the reservation instead of flipping it to schedulable; otherwise the allocator would
+		// place working replicas here, which would then become permanently reserved.
+		klog.V(5).InfoS("subset reserved pods are recreating, keep reservation", "subset", name,
+			"replicas", subset.Spec.Replicas, "unitedDeployment", klog.KObj(ud))
+		subset.Status.UnschedulableStatus.ReservedPods = subset.Spec.Replicas
+		subset.Status.UnschedulableStatus.Unschedulable = true
+		status.SetCondition(appsv1beta1.UnitedDeploymentSubsetSchedulable, corev1.ConditionFalse, "reschedule",
+			"reserved pods recreating")
 	} else {
 		klog.V(5).InfoS("subset has no reserved pod", "subset", name,
 			"totalPods", len(subset.Spec.SubsetPods), "unitedDeployment", klog.KObj(ud))
@@ -603,7 +614,9 @@ func (r *ReconcileUnitedDeployment) calculateStatus(newStatus *appsv1beta1.Unite
 	// sync from status
 	for name, subset := range existingSubsets {
 		subsetReplicas, subsetReadyReplicas, subsetUpdatedReplicas, subsetUpdatedReadyReplicas := replicasStatus(subset)
-		newStatus.Replicas += subsetReplicas - subset.Status.UnschedulableStatus.ReservedPods
+		// ReservedPods may transiently exceed the observed replicas (e.g. reserved slots preserved
+		// while their Pods are being recreated), so clamp the working-replica contribution at zero.
+		newStatus.Replicas += max(0, subsetReplicas-subset.Status.UnschedulableStatus.ReservedPods)
 		newStatus.ReservedPods += subset.Status.UnschedulableStatus.ReservedPods
 		newStatus.ReadyReplicas += subsetReadyReplicas
 		newStatus.UpdatedReplicas += subsetUpdatedReplicas

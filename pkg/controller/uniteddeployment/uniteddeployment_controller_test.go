@@ -465,6 +465,45 @@ func TestCalculateSubsetsStatusForReservedAdaptiveStrategy(t *testing.T) {
 			requeueAfter:       0,
 			podsToPatch:        1,
 		},
+		{
+			name: "reserved pods transiently absent in an unschedulable subset during recreation",
+			envFactory: func() (*Subset, *appsv1beta1.UnitedDeployment) {
+				subset, ud, _ := baseEnvFactory(corev1.ConditionFalse)
+				subset.Spec.SubsetPods = nil
+				subset.Spec.Replicas = 2
+				return subset, ud
+			},
+			expectReservedPods: 2,
+			unschedulable:      true,
+			requeueAfter:       0,
+			podsToPatch:        0,
+		},
+		{
+			name: "empty subset previously unschedulable but scaled to zero",
+			envFactory: func() (*Subset, *appsv1beta1.UnitedDeployment) {
+				subset, ud, _ := baseEnvFactory(corev1.ConditionFalse)
+				subset.Spec.SubsetPods = nil
+				subset.Spec.Replicas = 0
+				return subset, ud
+			},
+			expectReservedPods: 0,
+			unschedulable:      false,
+			requeueAfter:       0,
+			podsToPatch:        0,
+		},
+		{
+			name: "empty schedulable subset scaling up stays schedulable",
+			envFactory: func() (*Subset, *appsv1beta1.UnitedDeployment) {
+				subset, ud, _ := baseEnvFactory(corev1.ConditionTrue)
+				subset.Spec.SubsetPods = nil
+				subset.Spec.Replicas = 2
+				return subset, ud
+			},
+			expectReservedPods: 0,
+			unschedulable:      false,
+			requeueAfter:       0,
+			podsToPatch:        0,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -501,6 +540,98 @@ func TestCalculateSubsetsStatusForReservedAdaptiveStrategy(t *testing.T) {
 				t.Fail()
 			}
 		})
+	}
+}
+
+// TestReservedAdaptiveAllocationDuringRecreation reproduces the race where a ReCreate update
+// transiently empties an unschedulable subset of its reserved Pods. The subset must keep its
+// reservation so the allocator does not place working replicas there (which would become
+// permanently reserved), and the working replicas must stay in the schedulable subset.
+func TestReservedAdaptiveAllocationDuringRecreation(t *testing.T) {
+	now := time.Now()
+	reservedPendingPod := func(name string) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   name,
+				Labels: map[string]string{appsv1beta1.ReservedPodLabelKey: "true"},
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodPending},
+		}
+	}
+	runningPod := func(name string) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+	}
+
+	ud := &appsv1beta1.UnitedDeployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "ud", Namespace: "default"},
+		Spec: appsv1beta1.UnitedDeploymentSpec{
+			Replicas: ptr.To[int32](4),
+			Topology: appsv1beta1.Topology{
+				Subsets: []appsv1beta1.Subset{{Name: "subset-0"}, {Name: "subset-1"}, {Name: "subset-2"}},
+				ScheduleStrategy: appsv1beta1.UnitedDeploymentScheduleStrategy{
+					Type: appsv1beta1.AdaptiveUnitedDeploymentScheduleStrategyType,
+					Adaptive: &appsv1beta1.AdaptiveUnitedDeploymentStrategy{
+						ReserveUnschedulablePods:  true,
+						RescheduleCriticalSeconds: ptr.To[int32](20),
+						UnschedulableDuration:     ptr.To[int32](1),
+					},
+				},
+			},
+		},
+		Status: appsv1beta1.UnitedDeploymentStatus{
+			SubsetStatuses: []appsv1beta1.UnitedDeploymentSubsetStatus{
+				{Name: "subset-0", Conditions: []appsv1beta1.UnitedDeploymentSubsetCondition{
+					{Type: appsv1beta1.UnitedDeploymentSubsetSchedulable, Status: corev1.ConditionFalse}}},
+				{Name: "subset-1", Conditions: []appsv1beta1.UnitedDeploymentSubsetCondition{
+					{Type: appsv1beta1.UnitedDeploymentSubsetSchedulable, Status: corev1.ConditionFalse}}},
+				{Name: "subset-2", Conditions: []appsv1beta1.UnitedDeploymentSubsetCondition{
+					{Type: appsv1beta1.UnitedDeploymentSubsetSchedulable, Status: corev1.ConditionTrue}}},
+			},
+		},
+	}
+
+	existingSubsets := map[string]*Subset{
+		"subset-0": {
+			Spec:   SubsetSpec{Replicas: 2, SubsetPods: []*corev1.Pod{reservedPendingPod("s0-0"), reservedPendingPod("s0-1")}},
+			Status: SubsetStatus{Replicas: 2},
+		},
+		// subset-1 was unschedulable with 2 reserved Pods, but a ReCreate update deleted them and
+		// the replacements are not created yet: transiently empty while still expecting 2 replicas.
+		"subset-1": {
+			Spec:   SubsetSpec{Replicas: 2, SubsetPods: nil},
+			Status: SubsetStatus{Replicas: 0},
+		},
+		"subset-2": {
+			Spec: SubsetSpec{Replicas: 4, SubsetPods: []*corev1.Pod{
+				runningPod("s2-0"), runningPod("s2-1"), runningPod("s2-2"), runningPod("s2-3")}},
+			Status: SubsetStatus{Replicas: 4, ReadyReplicas: 4},
+		},
+	}
+
+	for name, subset := range existingSubsets {
+		calculateSubsetsStatusForReservedAdaptiveStrategy(name, subset, ud, now)
+	}
+
+	s1 := existingSubsets["subset-1"].Status.UnschedulableStatus
+	if !s1.Unschedulable || s1.ReservedPods != 2 {
+		t.Fatalf("subset-1 should keep its reservation during recreation, got unschedulable=%v reservedPods=%d", s1.Unschedulable, s1.ReservedPods)
+	}
+	if cond := ud.Status.GetSubsetStatus("subset-1").GetCondition(appsv1beta1.UnitedDeploymentSubsetSchedulable); cond == nil || cond.Status != corev1.ConditionFalse {
+		t.Fatalf("subset-1 should stay unschedulable during recreation, got condition %+v", cond)
+	}
+
+	nextReplicas, err := NewReplicaAllocator(ud).Alloc(existingSubsets)
+	if err != nil {
+		t.Fatalf("unexpected Alloc error: %v", err)
+	}
+	expect := map[string]int32{"subset-0": 2, "subset-1": 2, "subset-2": 4}
+	for name, want := range expect {
+		if got := nextReplicas[name]; got != want {
+			t.Errorf("subset %s: expect replicas %d, got %d (full result %v)", name, want, got, nextReplicas)
+		}
 	}
 }
 
