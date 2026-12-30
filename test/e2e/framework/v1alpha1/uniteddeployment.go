@@ -48,6 +48,16 @@ const (
 )
 
 func (t *UnitedDeploymentTester) NewUnitedDeploymentManager(name string, statelessOnly bool) *UnitedDeploymentManager {
+	var kind TemplateKind
+	if statelessOnly {
+		kind = TemplateKind(rand.IntN(2))
+	} else {
+		kind = TemplateKind(rand.IntN(4))
+	}
+	return t.NewUnitedDeploymentManagerWithKind(name, kind)
+}
+
+func (t *UnitedDeploymentTester) NewUnitedDeploymentManagerWithKind(name string, kind TemplateKind) *UnitedDeploymentManager {
 	podTemplate := v1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{
 			Labels: map[string]string{
@@ -66,12 +76,6 @@ func (t *UnitedDeploymentTester) NewUnitedDeploymentManager(name string, statele
 				},
 			},
 		},
-	}
-	var kind TemplateKind
-	if statelessOnly {
-		kind = TemplateKind(rand.IntN(2))
-	} else {
-		kind = TemplateKind(rand.IntN(4))
 	}
 	ud := &appsv1alpha1.UnitedDeployment{
 		ObjectMeta: metav1.ObjectMeta{

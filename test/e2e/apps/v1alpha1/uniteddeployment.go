@@ -253,23 +253,8 @@ var _ = ginkgo.Describe("UnitedDeployment", ginkgo.Label("UnitedDeployment", "wo
 		fmt.Println()
 	})
 
-	ginkgo.It("adaptive united deployment with unschedulable pods reserved", func() {
-		replicasMap := func(replicas ...int32) map[string]int32 {
-			replicaMap := make(map[string]int32)
-			for i, r := range replicas {
-				replicaMap[fmt.Sprintf("subset-%d", i)] = r
-			}
-			return replicaMap
-		}
-		unschedulableMap := func(nonscheduled ...bool) map[string]bool {
-			resultMap := make(map[string]bool)
-			for i, r := range nonscheduled {
-				resultMap[fmt.Sprintf("subset-%d", i)] = r
-			}
-			return resultMap
-		}
-
-		udManager := tester.NewUnitedDeploymentManager("adaptive-ud-tr-test", true)
+	runReservedAdaptive := func(kind v1alpha1.TemplateKind) {
+		udManager := tester.NewUnitedDeploymentManagerWithKind("adaptive-ud-tr-test", kind)
 		// enable adaptive scheduling
 		udManager.UnitedDeployment.Spec.Topology.ScheduleStrategy = appsv1alpha1.UnitedDeploymentScheduleStrategy{
 			Type: appsv1alpha1.AdaptiveUnitedDeploymentScheduleStrategyType,
@@ -347,25 +332,16 @@ var _ = ginkgo.Describe("UnitedDeployment", ginkgo.Label("UnitedDeployment", "wo
 		udManager.Scale(5)
 		udManager.CheckReservedPods(replicasMap(5, 0, 0), replicasMap(0, 0, 0))
 		fmt.Println()
+	}
+	ginkgo.It("adaptive united deployment with unschedulable pods reserved (CloneSet)", func() {
+		runReservedAdaptive(v1alpha1.KindCloneSet)
+	})
+	ginkgo.It("adaptive united deployment with unschedulable pods reserved (Deployment)", func() {
+		runReservedAdaptive(v1alpha1.KindDeployment)
 	})
 
-	ginkgo.It("adaptive united deployment with reserved pods and min replicas", func() {
-		replicasMap := func(replicas ...int32) map[string]int32 {
-			replicaMap := make(map[string]int32)
-			for i, r := range replicas {
-				replicaMap[fmt.Sprintf("subset-%d", i)] = r
-			}
-			return replicaMap
-		}
-		unschedulableMap := func(nonscheduled ...bool) map[string]bool {
-			resultMap := make(map[string]bool)
-			for i, r := range nonscheduled {
-				resultMap[fmt.Sprintf("subset-%d", i)] = r
-			}
-			return resultMap
-		}
-
-		udManager := tester.NewUnitedDeploymentManager("adaptive-ud-tr-test", true)
+	runReservedAdaptiveWithMin := func(kind v1alpha1.TemplateKind) {
+		udManager := tester.NewUnitedDeploymentManagerWithKind("adaptive-ud-tr-test", kind)
 		// enable adaptive scheduling
 		udManager.UnitedDeployment.Spec.Topology.ScheduleStrategy = appsv1alpha1.UnitedDeploymentScheduleStrategy{
 			Type: appsv1alpha1.AdaptiveUnitedDeploymentScheduleStrategyType,
@@ -443,6 +419,12 @@ var _ = ginkgo.Describe("UnitedDeployment", ginkgo.Label("UnitedDeployment", "wo
 		udManager.Scale(5)
 		udManager.CheckReservedPods(replicasMap(5, 1, 0), replicasMap(0, 1, 0))
 		fmt.Println()
+	}
+	ginkgo.It("adaptive united deployment with reserved pods and min replicas (CloneSet)", func() {
+		runReservedAdaptiveWithMin(v1alpha1.KindCloneSet)
+	})
+	ginkgo.It("adaptive united deployment with reserved pods and min replicas (Deployment)", func() {
+		runReservedAdaptiveWithMin(v1alpha1.KindDeployment)
 	})
 })
 
