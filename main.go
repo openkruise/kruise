@@ -58,6 +58,7 @@ import (
 	utilfeature "github.com/openkruise/kruise/pkg/util/feature"
 	"github.com/openkruise/kruise/pkg/util/fieldindex"
 	_ "github.com/openkruise/kruise/pkg/util/metrics/leadership"
+	"github.com/openkruise/kruise/pkg/util/metrics/workqueue"
 	"github.com/openkruise/kruise/pkg/webhook"
 	webhookutil "github.com/openkruise/kruise/pkg/webhook/util"
 )
@@ -192,6 +193,7 @@ func main() {
 			syncPeriod = &d
 		}
 	}
+	workqueue.Install()
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme: scheme,
 		Metrics: metricsserver.Options{

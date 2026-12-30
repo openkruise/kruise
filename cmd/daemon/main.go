@@ -34,6 +34,7 @@ import (
 	"github.com/openkruise/kruise/pkg/daemon"
 	"github.com/openkruise/kruise/pkg/features"
 	utilfeature "github.com/openkruise/kruise/pkg/util/feature"
+	"github.com/openkruise/kruise/pkg/util/metrics/workqueue"
 	"github.com/openkruise/kruise/pkg/util/secret"
 )
 
@@ -82,6 +83,7 @@ func main() {
 		}()
 	}
 	ctx := signals.SetupSignalHandler()
+	workqueue.Install()
 	d, err := daemon.NewDaemon(cfg, *bindAddr, *maxWorkersForPullImage)
 	if err != nil {
 		klog.Fatalf("Failed to new daemon: %v", err)
