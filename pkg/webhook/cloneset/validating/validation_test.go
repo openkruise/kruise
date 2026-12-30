@@ -277,6 +277,42 @@ func TestValidate(t *testing.T) {
 				MinReadySeconds:         5,
 			},
 		},
+		{
+			// test create with OnDelete update strategy
+			spec: &appsv1alpha1.CloneSetSpec{
+				Replicas: &val1,
+				Selector: &metav1.LabelSelector{MatchLabels: validLabels},
+				Template: validPodTemplate.Template,
+				UpdateStrategy: appsv1alpha1.CloneSetUpdateStrategy{
+					Type:           appsv1alpha1.OnDeleteCloneSetUpdateStrategyType,
+					Partition:      util.GetIntOrStrPointer(intstr.FromInt32(2)),
+					MaxUnavailable: &intOrStr1,
+				},
+			},
+		},
+		{
+			// test update to OnDelete update strategy
+			spec: &appsv1alpha1.CloneSetSpec{
+				Replicas: &val1,
+				Selector: &metav1.LabelSelector{MatchLabels: validLabels},
+				Template: validPodTemplate.Template,
+				UpdateStrategy: appsv1alpha1.CloneSetUpdateStrategy{
+					Type:           appsv1alpha1.OnDeleteCloneSetUpdateStrategyType,
+					Partition:      util.GetIntOrStrPointer(intstr.FromInt32(2)),
+					MaxUnavailable: &intOrStr1,
+				},
+			},
+			oldSpec: &appsv1alpha1.CloneSetSpec{
+				Replicas: &val1,
+				Selector: &metav1.LabelSelector{MatchLabels: validLabels},
+				Template: validPodTemplate.Template,
+				UpdateStrategy: appsv1alpha1.CloneSetUpdateStrategy{
+					Type:           appsv1alpha1.InPlaceIfPossibleCloneSetUpdateStrategyType,
+					Partition:      util.GetIntOrStrPointer(intstr.FromInt32(2)),
+					MaxUnavailable: &intOrStr1,
+				},
+			},
+		},
 	}
 
 	for i, successCase := range successCases {

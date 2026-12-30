@@ -142,12 +142,14 @@ func (h *CloneSetCreateUpdateHandler) validateUpdateStrategy(strategy *appsv1alp
 	switch strategy.Type {
 	case appsv1alpha1.RecreateCloneSetUpdateStrategyType,
 		appsv1alpha1.InPlaceIfPossibleCloneSetUpdateStrategyType,
-		appsv1alpha1.InPlaceOnlyCloneSetUpdateStrategyType:
+		appsv1alpha1.InPlaceOnlyCloneSetUpdateStrategyType,
+		appsv1alpha1.OnDeleteCloneSetUpdateStrategyType:
 	default:
-		allErrs = append(allErrs, field.Invalid(fldPath.Child("type"), strategy.Type, fmt.Sprintf("must be '%s', %s or '%s'",
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("type"), strategy.Type, fmt.Sprintf("must be '%s', '%s', '%s' or '%s'",
 			appsv1alpha1.RecreateCloneSetUpdateStrategyType,
 			appsv1alpha1.InPlaceIfPossibleCloneSetUpdateStrategyType,
-			appsv1alpha1.InPlaceOnlyCloneSetUpdateStrategyType)))
+			appsv1alpha1.InPlaceOnlyCloneSetUpdateStrategyType,
+			appsv1alpha1.OnDeleteCloneSetUpdateStrategyType)))
 	}
 
 	partition, err := util.GetScaledValueFromIntOrPercent(strategy.Partition, replicas, true)
