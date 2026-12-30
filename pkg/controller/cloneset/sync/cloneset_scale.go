@@ -360,6 +360,8 @@ func getOrGenInstanceID(existingIDs, availableIDs sets.String) string {
 		for {
 			id = rand.String(LengthOfInstanceID)
 			if !existingIDs.Has(id) {
+				// Reserve the ID for subsequent Pods in this scale-out batch.
+				existingIDs.Insert(id)
 				break
 			}
 		}
