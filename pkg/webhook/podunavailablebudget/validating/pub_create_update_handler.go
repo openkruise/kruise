@@ -145,8 +145,11 @@ func (h *PodUnavailableBudgetCreateUpdateHandler) validatingPodUnavailableBudget
 
 func validateUpdatePubConflictV1beta1(obj, old *policyv1beta1.PodUnavailableBudget, fldPath *field.Path) field.ErrorList {
 	allErrs := field.ErrorList{}
-	if !reflect.DeepEqual(obj.Spec.Selector, old.Spec.Selector) || !reflect.DeepEqual(obj.Spec.TargetReference, old.Spec.TargetReference) {
-		allErrs = append(allErrs, field.Required(fldPath.Child("selector, targetRef"), "selector and targetRef cannot be modified"))
+	if !reflect.DeepEqual(obj.Spec.Selector, old.Spec.Selector) {
+		allErrs = append(allErrs, field.Forbidden(fldPath.Child("selector"), "selector cannot be modified"))
+	}
+	if !reflect.DeepEqual(obj.Spec.TargetReference, old.Spec.TargetReference) {
+		allErrs = append(allErrs, field.Forbidden(fldPath.Child("targetRef"), "targetRef cannot be modified"))
 	}
 	return allErrs
 }
@@ -156,9 +159,9 @@ func validatePodUnavailableBudgetSpecV1beta1(obj *policyv1beta1.PodUnavailableBu
 	allErrs := field.ErrorList{}
 
 	if spec.Selector == nil && spec.TargetReference == nil {
-		allErrs = append(allErrs, field.Required(fldPath.Child("selector, targetRef"), "no selector or targetRef defined in PodUnavailableBudget"))
+		allErrs = append(allErrs, field.Required(fldPath.Child("selector"), "no selector or targetRef defined in PodUnavailableBudget"))
 	} else if spec.Selector != nil && spec.TargetReference != nil {
-		allErrs = append(allErrs, field.Required(fldPath.Child("selector, targetRef"), "selector and targetRef are mutually exclusive"))
+		allErrs = append(allErrs, field.Forbidden(fldPath.Child("targetRef"), "selector and targetRef are mutually exclusive"))
 	} else if spec.TargetReference != nil {
 		if spec.TargetReference.APIVersion == "" || spec.TargetReference.Name == "" || spec.TargetReference.Kind == "" {
 			allErrs = append(allErrs, field.Invalid(fldPath.Child("targetRef"), spec.TargetReference, "empty targetRef is not valid for PodUnavailableBudget"))
@@ -179,9 +182,9 @@ func validatePodUnavailableBudgetSpecV1beta1(obj *policyv1beta1.PodUnavailableBu
 	}
 
 	if spec.MaxUnavailable == nil && spec.MinAvailable == nil {
-		allErrs = append(allErrs, field.Required(fldPath.Child("maxUnavailable, minAvailable"), "no maxUnavailable or minAvailable defined in PodUnavailableBudget"))
+		allErrs = append(allErrs, field.Required(fldPath.Child("maxUnavailable"), "no maxUnavailable or minAvailable defined in PodUnavailableBudget"))
 	} else if spec.MaxUnavailable != nil && spec.MinAvailable != nil {
-		allErrs = append(allErrs, field.Required(fldPath.Child("maxUnavailable, minAvailable"), "maxUnavailable and minAvailable are mutually exclusive"))
+		allErrs = append(allErrs, field.Forbidden(fldPath.Child("minAvailable"), "maxUnavailable and minAvailable are mutually exclusive"))
 	} else if spec.MaxUnavailable != nil {
 		allErrs = append(allErrs, appsvalidation.ValidatePositiveIntOrPercent(*spec.MaxUnavailable, fldPath.Child("maxUnavailable"))...)
 		allErrs = append(allErrs, appsvalidation.IsNotMoreThan100Percent(*spec.MaxUnavailable, fldPath.Child("maxUnavailable"))...)
@@ -224,8 +227,8 @@ func validatePubConflictV1beta1(pub *policyv1beta1.PodUnavailableBudget, others 
 			curGv, _ := schema.ParseGroupVersion(curRef.APIVersion)
 			otherGv, _ := schema.ParseGroupVersion(otherRef.APIVersion)
 			if curGv.Group == otherGv.Group && curRef.Kind == otherRef.Kind && curRef.Name == otherRef.Name {
-				allErrs = append(allErrs, field.Invalid(fldPath.Child("targetReference"), pub.Spec.TargetReference, fmt.Sprintf(
-					"pub.spec.targetReference is in conflict with other PodUnavailableBudget %s", other.Name)))
+				allErrs = append(allErrs, field.Invalid(fldPath.Child("targetRef"), pub.Spec.TargetReference, fmt.Sprintf(
+					"pub.spec.targetRef is in conflict with other PodUnavailableBudget %s", other.Name)))
 				return allErrs
 			}
 		} else if pub.Spec.Selector != nil && other.Spec.Selector != nil {
