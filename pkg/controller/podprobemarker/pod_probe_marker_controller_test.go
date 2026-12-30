@@ -18,6 +18,7 @@ package podprobemarker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -31,6 +32,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
 	"github.com/openkruise/kruise/pkg/util"
@@ -2087,4 +2090,34 @@ func TestMarkerServerlessPod(t *testing.T) {
 		})
 	}
 
+}
+
+func TestSyncPodProbeMarkerListPodsError(t *testing.T) {
+	ppm := demoPodProbeMarker.DeepCopy()
+	ppm.Finalizers = []string{PodProbeMarkerFinalizer}
+	now := metav1.Now()
+	ppm.DeletionTimestamp = &now
+
+	listErr := errors.New("list pods failed")
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ppm).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, ok := list.(*corev1.PodList); ok {
+					return listErr
+				}
+				return c.List(ctx, list, opts...)
+			},
+		}).Build()
+	r := &ReconcilePodProbeMarker{Client: fakeClient}
+
+	if err := r.syncPodProbeMarker(ppm.Namespace, ppm.Name); !errors.Is(err, listErr) {
+		t.Fatalf("expect error %v, but got %v", listErr, err)
+	}
+	got := &appsv1alpha1.PodProbeMarker{}
+	if err := fakeClient.Get(context.TODO(), client.ObjectKeyFromObject(ppm), got); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !controllerutil.ContainsFinalizer(got, PodProbeMarkerFinalizer) {
+		t.Fatalf("expect finalizer to be kept until NodePodProbes are cleaned up")
+	}
 }
