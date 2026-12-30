@@ -738,6 +738,49 @@ func TestIsRunningAndAvailable(t *testing.T) {
 	}
 }
 
+func TestInconsistentStatusUpdatedReplicaCounts(t *testing.T) {
+	// An old Pod and an updated Pod can swap readiness or availability
+	// between reconciliations without changing the totals.
+	for _, tc := range []struct {
+		name    string
+		current appsv1beta1.StatefulSetStatus
+		change  func(*appsv1beta1.StatefulSetStatus)
+	}{
+		{
+			name: "updated ready replicas",
+			current: appsv1beta1.StatefulSetStatus{
+				Replicas: 2, CurrentReplicas: 1, UpdatedReplicas: 1,
+				ReadyReplicas: 1,
+			},
+			change: func(s *appsv1beta1.StatefulSetStatus) { s.UpdatedReadyReplicas++ },
+		},
+		{
+			name: "updated available replicas",
+			current: appsv1beta1.StatefulSetStatus{
+				Replicas: 2, CurrentReplicas: 1, UpdatedReplicas: 1,
+				ReadyReplicas: 2, UpdatedReadyReplicas: 1, AvailableReplicas: 1,
+			},
+			change: func(s *appsv1beta1.StatefulSetStatus) { s.UpdatedAvailableReplicas++ },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set := &appsv1beta1.StatefulSet{Status: tc.current}
+			next := tc.current
+			tc.change(&next)
+			if !inconsistentStatus(set, &next) {
+				t.Error("expected a status update when the updated count increases")
+			}
+			set.Status = next
+			if inconsistentStatus(set, &next) {
+				t.Error("unchanged status should not trigger another update")
+			}
+			if !inconsistentStatus(set, &tc.current) {
+				t.Error("expected a status update when the updated count decreases")
+			}
+		})
+	}
+}
+
 func TestAscendingOrdinal(t *testing.T) {
 	set := newStatefulSet(10)
 	pods := make([]*corev1.Pod, 10)
