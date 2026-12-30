@@ -17,7 +17,6 @@ limitations under the License.
 package podprobe
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -26,6 +25,7 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	v1 "k8s.io/api/core/v1"
 	criapi "k8s.io/cri-api/pkg/apis"
@@ -65,13 +65,26 @@ func newProber(runtimeService criapi.RuntimeService) *prober {
 // probe probes the container.
 func (pb *prober) probe(p *appsv1alpha1.ContainerProbeSpec, probeKey probeKey, containerRuntimeStatus *runtimeapi.ContainerStatus, containerID string) (appsv1alpha1.ProbeState, string, error) {
 	result, msg, err := pb.runProbe(p, probeKey, containerRuntimeStatus, containerID)
-	if bytes.Count([]byte(msg), nil)-1 > maxProbeMessageLength {
-		msg = msg[:maxProbeMessageLength]
-	}
+	msg = truncateProbeMessage(msg)
 	if err != nil || (result != probe.Success && result != probe.Warning) {
 		return appsv1alpha1.ProbeFailed, msg, err
 	}
 	return appsv1alpha1.ProbeSucceeded, msg, nil
+}
+
+// truncateProbeMessage caps msg at maxProbeMessageLength bytes, and moves the cut
+// back to a rune boundary, at most the length of one rune, so that a multi-byte
+// character is never split in half.
+func truncateProbeMessage(msg string) string {
+	if len(msg) <= maxProbeMessageLength {
+		return msg
+	}
+	for cut := maxProbeMessageLength; cut > 0 && maxProbeMessageLength-cut < utf8.UTFMax; cut-- {
+		if utf8.RuneStart(msg[cut]) {
+			return msg[:cut]
+		}
+	}
+	return msg[:maxProbeMessageLength]
 }
 
 func (pb *prober) runProbe(p *appsv1alpha1.ContainerProbeSpec, probeKey probeKey, containerRuntimeStatus *runtimeapi.ContainerStatus, containerID string) (probe.Result, string, error) {

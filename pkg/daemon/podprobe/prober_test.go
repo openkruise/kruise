@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -468,6 +470,75 @@ func TestNewRequestForHTTPGetAction(t *testing.T) {
 				if !reflect.DeepEqual(req.Header[key], values) {
 					t.Errorf("Header mismatch for %s: expected %v, got %v", key, values, req.Header[key])
 				}
+			}
+		})
+	}
+}
+
+func TestProbeMessageTruncation(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			// 1024 code points of 3 bytes each: within the code point count,
+			// but three times over the byte cap.
+			name: "multi-byte message within the code point count",
+			body: strings.Repeat("の", 1024),
+		},
+		{
+			// 2048 code points: over the count, and byte 1024 lands inside the
+			// 342nd character.
+			name: "multi-byte message over the code point count",
+			body: strings.Repeat("の", 2048),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			tHost, tPortStr, err := net.SplitHostPort(server.Listener.Addr().String())
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			tPort, err := strconv.Atoi(tPortStr)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			spec := &appsv1alpha1.ContainerProbeSpec{
+				Probe: corev1.Probe{
+					ProbeHandler: corev1.ProbeHandler{
+						HTTPGet: &corev1.HTTPGetAction{
+							Host:   tHost,
+							Port:   intstr.FromInt(tPort),
+							Path:   "/",
+							Scheme: corev1.URISchemeHTTP,
+						},
+					},
+				},
+			}
+			containerStatus := &runtimeapi.ContainerStatus{
+				Metadata: &runtimeapi.ContainerMetadata{Name: "c1"},
+			}
+
+			p := New()
+			state, msg, err := p.probe(spec, probeKey{}, containerStatus, "")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if state != appsv1alpha1.ProbeSucceeded {
+				t.Fatalf("expect probe state %v, but: %v", appsv1alpha1.ProbeSucceeded, state)
+			}
+			if len(msg) > maxProbeMessageLength {
+				t.Errorf("expect message of at most %v bytes, but: %v", maxProbeMessageLength, len(msg))
+			}
+			if !utf8.ValidString(msg) {
+				t.Errorf("expect a valid utf-8 message, but: %v bytes ending with %q", len(msg), msg[len(msg)-1:])
 			}
 		})
 	}
