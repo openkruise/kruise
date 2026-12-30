@@ -29,6 +29,10 @@ import (
 	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 )
 
+// SecretAnnotationSourceSecretKey stores the reference (namespace/name) to the source secret
+// that was used to create the corresponding secret in kruise-daemon-config namespace.
+const SecretAnnotationSourceSecretKey = "imagepulljobs.kruise.io/source-key"
+
 // SecretManager is the interface to get secrets from API Server.
 type SecretManager interface {
 	GetSecrets(secret []appsv1beta1.ReferenceObject) ([]v1.Secret, error)

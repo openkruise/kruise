@@ -26,6 +26,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/klog/v2"
 
@@ -218,12 +219,39 @@ func (w *realWorkerPool) Sync(spec *appsv1beta1.ImageSpec, status *appsv1beta1.I
 		_, ok := w.pullWorkers[tagSpec.Tag]
 
 		if !ok {
-			worker := newPullWorker(w.name, tagSpec, spec.SandboxConfig, secrets, w.runtime, w, ref, w.eventRecorder)
+			worker := newPullWorker(w.name, tagSpec, spec.SandboxConfig, filterSecretsForTag(secrets, tagSpec), w.runtime, w, ref, w.eventRecorder)
 			w.pullWorkers[tagSpec.Tag] = worker
 		}
 	}
 
 	return nil
+}
+
+// filterSecretsForTag only passes secrets whose source namespace matches one of the tag's
+// owner namespaces, so a tag never borrows credentials synced for another namespace.
+func filterSecretsForTag(secrets []v1.Secret, tagSpec appsv1beta1.ImageTagSpec) []v1.Secret {
+	ownerNamespaces := sets.NewString()
+	for _, ref := range tagSpec.OwnerReferences {
+		ownerNamespaces.Insert(ref.Namespace)
+	}
+	var ret []v1.Secret
+	for _, secret := range secrets {
+		if ownerNamespaces.Has(secretSourceNamespace(secret)) {
+			ret = append(ret, secret)
+		}
+	}
+	return ret
+}
+
+// secretSourceNamespace resolves the namespace a pull secret was synced from. Secrets without
+// the source annotation (e.g. created directly in kruise-daemon-config) belong to their own namespace.
+func secretSourceNamespace(secret v1.Secret) string {
+	if sourceKey := secret.Annotations[daemonutil.SecretAnnotationSourceSecretKey]; sourceKey != "" {
+		if ns, _, err := cache.SplitMetaNamespaceKey(sourceKey); err == nil && ns != "" {
+			return ns
+		}
+	}
+	return secret.Namespace
 }
 
 func (w *realWorkerPool) GetStatus() *appsv1beta1.ImageStatus {

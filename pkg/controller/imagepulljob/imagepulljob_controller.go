@@ -71,7 +71,7 @@ const (
 
 	// SecretAnnotationSourceSecretKey stores the reference (namespace/name) to the source secret
 	// that was used to create the corresponding secret in kruise-daemon-config namespace.
-	SecretAnnotationSourceSecretKey = "imagepulljobs.kruise.io/source-key"
+	SecretAnnotationSourceSecretKey = daemonutil.SecretAnnotationSourceSecretKey
 
 	// Deprecated: New code should not include this annotation for secrets
 	SecretLabelSourceSecretUID = "imagepulljobs.kruise.io/source-uid"
