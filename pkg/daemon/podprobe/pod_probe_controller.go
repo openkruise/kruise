@@ -353,7 +353,7 @@ func (c *Controller) syncUpdateNodePodProbeStatus() error {
 		// update probe result in status
 		updateNodePodProbeStatus(update, newStatus)
 	}
-	if reflect.DeepEqual(npp.Status, newStatus) {
+	if reflect.DeepEqual(&npp.Status, newStatus) {
 		return nil
 	}
 	nppClone := npp.DeepCopy()

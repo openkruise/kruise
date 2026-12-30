@@ -362,7 +362,7 @@ func (r *ReconcilePodProbeMarker) updateNodePodProbes(ppm *appsv1alpha1.PodProbe
 		}
 	}
 
-	if reflect.DeepEqual(npp.Spec, oldSpec) {
+	if reflect.DeepEqual(&npp.Spec, oldSpec) {
 		return nil
 	}
 	err = r.Update(context.TODO(), npp)
