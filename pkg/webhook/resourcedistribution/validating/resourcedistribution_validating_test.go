@@ -313,7 +313,7 @@ func TestValidateResourceDistributionUpdateErrorCases(t *testing.T) {
 func TestValidateResourceDistributionTargets(t *testing.T) {
 	targets := appsv1beta1.ResourceDistributionTargets{
 		ExcludedNamespaces: appsv1beta1.ResourceDistributionTargetNamespaces{
-			List: []appsv1beta1.ResourceDistributionNamespace{{Name: "ns-1"}},
+			List: []appsv1beta1.ResourceDistributionNamespace{{Name: "ns-1"}, {Name: "INVALID_EXCLUDED"}},
 		},
 		IncludedNamespaces: appsv1beta1.ResourceDistributionTargetNamespaces{
 			List: []appsv1beta1.ResourceDistributionNamespace{
@@ -325,8 +325,20 @@ func TestValidateResourceDistributionTargets(t *testing.T) {
 		},
 	}
 	errs := validateResourceDistributionTargets(targets, field.NewPath("targets"))
-	if len(errs) != 3 {
-		t.Fatalf("expected 3 errors, got %d: %v", len(errs), errs)
+	if len(errs) != 4 {
+		t.Fatalf("expected 4 errors, got %d: %v", len(errs), errs)
+	}
+	if errs[0].Field != "targets.includedNamespaces.list[3].name" {
+		t.Fatalf("expected field targets.includedNamespaces.list[3].name, got %s", errs[0].Field)
+	}
+	if errs[1].Field != "targets.excludedNamespaces.list[1].name" {
+		t.Fatalf("expected field targets.excludedNamespaces.list[1].name, got %s", errs[1].Field)
+	}
+	if errs[2].Field != "targets" {
+		t.Fatalf("expected field targets, got %s", errs[2].Field)
+	}
+	if errs[3].Field != "targets.namespaceSelector" {
+		t.Fatalf("expected field targets.namespaceSelector, got %s", errs[3].Field)
 	}
 }
 
