@@ -1145,6 +1145,48 @@ func TestValidateVolumeClaimTemplateUpdate(t *testing.T) {
 	}
 }
 
+func TestValidateVolumeClaimTemplateUpdateWithUnsetVolumeExpansion(t *testing.T) {
+	unsetSC := newFakeStorageClass("unset", false, false)
+	unsetSC.AllowVolumeExpansion = nil
+	defaultUnsetSC := newFakeStorageClass("default-unset", false, true)
+	defaultUnsetSC.AllowVolumeExpansion = nil
+	fakeClient := fake.NewClientBuilder().WithScheme(testScheme).WithObjects(unsetSC, defaultUnsetSC).Build()
+
+	newSts := func(scName *string, size string) *appsv1beta1.StatefulSet {
+		return &appsv1beta1.StatefulSet{
+			Spec: appsv1beta1.StatefulSetSpec{
+				VolumeClaimUpdateStrategy: appsv1beta1.VolumeClaimUpdateStrategy{
+					Type: appsv1beta1.OnPodRollingUpdateVolumeClaimUpdateStrategyType,
+				},
+				VolumeClaimTemplates: []v1.PersistentVolumeClaim{
+					{
+						ObjectMeta: metav1.ObjectMeta{Name: "pvc-1"},
+						Spec: v1.PersistentVolumeClaimSpec{
+							StorageClassName: scName,
+							Resources: v1.VolumeResourceRequirements{
+								Requests: v1.ResourceList{v1.ResourceStorage: resource.MustParse(size)},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	for name, scName := range map[string]*string{
+		"named storage class":   &unsetSC.Name,
+		"default storage class": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			errs := ValidateVolumeClaimTemplateUpdate(fakeClient, newSts(scName, "2Gi"), newSts(scName, "1Gi"))
+			if assert.Len(t, errs, 1) {
+				assert.Contains(t, errs[0].Error(), "does not support volume expansion")
+			}
+			assert.Empty(t, ValidateVolumeClaimTemplateUpdate(fakeClient, newSts(scName, "1Gi"), newSts(scName, "1Gi")))
+		})
+	}
+}
+
 func TestValidateStatefulSetUpdateKeepsNewSpec(t *testing.T) {
 	oldSts := &appsv1beta1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "sts", Namespace: metav1.NamespaceDefault, ResourceVersion: "1"},
