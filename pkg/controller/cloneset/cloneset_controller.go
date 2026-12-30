@@ -433,6 +433,9 @@ func (r *ReconcileCloneSet) syncCloneSet(
 		}
 		clonesetutils.SetCloneSetCondition(newStatus, cond)
 		err = podsScaleErr
+	} else {
+		// newStatus starts with the conditions of the previous sync, so drop a failure that is over.
+		clonesetutils.RemoveCloneSetCondition(newStatus, appsv1beta1.CloneSetConditionFailedScale)
 	}
 	if scaling {
 		return podsScaleErr
@@ -452,6 +455,9 @@ func (r *ReconcileCloneSet) syncCloneSet(
 		}
 	}
 
+	if podsUpdateErr == nil {
+		clonesetutils.RemoveCloneSetCondition(newStatus, appsv1beta1.CloneSetConditionFailedUpdate)
+	}
 	return err
 }
 
