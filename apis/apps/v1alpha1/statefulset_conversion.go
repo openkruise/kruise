@@ -17,18 +17,83 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"encoding/json"
 	"fmt"
 
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/conversion"
 
+	appspub "github.com/openkruise/kruise/apis/apps/pub"
 	"github.com/openkruise/kruise/apis/apps/v1beta1"
 )
+
+// statefulSetConversionDataAnnotation keeps the v1beta1 spec fields that v1alpha1 cannot express,
+// so that an update made through v1alpha1 does not remove them.
+const statefulSetConversionDataAnnotation = "apps.kruise.io/conversion-data"
+
+type statefulSetConversionData struct {
+	ReserveOrdinals                      []intstr.IntOrString                                     `json:"reserveOrdinals,omitempty"`
+	Lifecycle                            *appspub.Lifecycle                                       `json:"lifecycle,omitempty"`
+	ScaleStrategy                        *v1beta1.StatefulSetScaleStrategy                        `json:"scaleStrategy,omitempty"`
+	PersistentVolumeClaimRetentionPolicy *v1beta1.StatefulSetPersistentVolumeClaimRetentionPolicy `json:"persistentVolumeClaimRetentionPolicy,omitempty"`
+	Ordinals                             *v1beta1.StatefulSetOrdinals                             `json:"ordinals,omitempty"`
+	VolumeClaimUpdateStrategy            *v1beta1.VolumeClaimUpdateStrategy                       `json:"volumeClaimUpdateStrategy,omitempty"`
+}
+
+// saveConversionData stores the v1beta1-only spec fields in an annotation of the v1alpha1 object.
+func (sts *StatefulSet) saveConversionData(spec *v1beta1.StatefulSetSpec) error {
+	data := statefulSetConversionData{
+		ReserveOrdinals:                      spec.ReserveOrdinals,
+		Lifecycle:                            spec.Lifecycle,
+		ScaleStrategy:                        spec.ScaleStrategy,
+		PersistentVolumeClaimRetentionPolicy: spec.PersistentVolumeClaimRetentionPolicy,
+		Ordinals:                             spec.Ordinals,
+	}
+	if spec.VolumeClaimUpdateStrategy.Type != "" {
+		data.VolumeClaimUpdateStrategy = &spec.VolumeClaimUpdateStrategy
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	if string(encoded) == "{}" {
+		delete(sts.Annotations, statefulSetConversionDataAnnotation)
+		return nil
+	}
+	if sts.Annotations == nil {
+		sts.Annotations = map[string]string{}
+	}
+	sts.Annotations[statefulSetConversionDataAnnotation] = string(encoded)
+	return nil
+}
+
+// restoreConversionData moves the fields saved by saveConversionData back into the v1beta1 object.
+func restoreConversionData(sts *v1beta1.StatefulSet) error {
+	encoded, ok := sts.Annotations[statefulSetConversionDataAnnotation]
+	if !ok {
+		return nil
+	}
+	data := statefulSetConversionData{}
+	if err := json.Unmarshal([]byte(encoded), &data); err != nil {
+		return fmt.Errorf("invalid %s annotation: %w", statefulSetConversionDataAnnotation, err)
+	}
+	sts.Spec.ReserveOrdinals = data.ReserveOrdinals
+	sts.Spec.Lifecycle = data.Lifecycle
+	sts.Spec.ScaleStrategy = data.ScaleStrategy
+	sts.Spec.PersistentVolumeClaimRetentionPolicy = data.PersistentVolumeClaimRetentionPolicy
+	sts.Spec.Ordinals = data.Ordinals
+	if data.VolumeClaimUpdateStrategy != nil {
+		sts.Spec.VolumeClaimUpdateStrategy = *data.VolumeClaimUpdateStrategy
+	}
+	delete(sts.Annotations, statefulSetConversionDataAnnotation)
+	return nil
+}
 
 func (sts *StatefulSet) ConvertTo(dst conversion.Hub) error {
 	switch t := dst.(type) {
 	case *v1beta1.StatefulSet:
 		stsv1beta1 := dst.(*v1beta1.StatefulSet)
-		stsv1beta1.ObjectMeta = sts.ObjectMeta
+		stsv1beta1.ObjectMeta = *sts.ObjectMeta.DeepCopy()
 
 		// spec
 		stsv1beta1.Spec = v1beta1.StatefulSetSpec{
@@ -74,7 +139,7 @@ func (sts *StatefulSet) ConvertTo(dst conversion.Hub) error {
 			LabelSelector:      sts.Status.LabelSelector,
 		}
 
-		return nil
+		return restoreConversionData(stsv1beta1)
 
 	default:
 		return fmt.Errorf("unsupported type %v", t)
@@ -85,7 +150,7 @@ func (sts *StatefulSet) ConvertFrom(src conversion.Hub) error {
 	switch t := src.(type) {
 	case *v1beta1.StatefulSet:
 		stsv1beta1 := src.(*v1beta1.StatefulSet)
-		sts.ObjectMeta = stsv1beta1.ObjectMeta
+		sts.ObjectMeta = *stsv1beta1.ObjectMeta.DeepCopy()
 
 		// spec
 		sts.Spec = StatefulSetSpec{
@@ -131,7 +196,7 @@ func (sts *StatefulSet) ConvertFrom(src conversion.Hub) error {
 			LabelSelector:      stsv1beta1.Status.LabelSelector,
 		}
 
-		return nil
+		return sts.saveConversionData(&stsv1beta1.Spec)
 	default:
 		return fmt.Errorf("unsupported type %v", t)
 	}
