@@ -45,21 +45,18 @@ func validatePodManagementPolicy(spec *appsv1beta1.StatefulSetSpec, fldPath *fie
 
 func validateReserveOrdinals(spec *appsv1beta1.StatefulSetSpec, fldPath *field.Path) field.ErrorList {
 	var allErrs field.ErrorList
-	if len(spec.ReserveOrdinals) > 0 {
-		for i, elem := range spec.ReserveOrdinals {
-			if elem.Type == intstr.String {
-				if !reserveOrdinalRangeRexp.MatchString(elem.StrVal) {
-					allErrs = append(allErrs, field.Invalid(fldPath.Root(), spec.ReserveOrdinals,
-						fmt.Sprintf("%d th reserve ordinal is not a valid range: %s", i, elem.StrVal)))
-				}
-				if _, _, err := apiutil.ParseRange(elem.StrVal); err != nil {
-					allErrs = append(allErrs, field.Invalid(fldPath.Root(), spec.ReserveOrdinals,
-						fmt.Sprintf("%d th reserve ordinal is invalid: %s, err = %s", i, elem.StrVal, err)))
-				}
+	for i, elem := range spec.ReserveOrdinals {
+		idxPath := fldPath.Child("reserveOrdinals").Index(i)
+		switch elem.Type {
+		case intstr.String:
+			if !reserveOrdinalRangeRexp.MatchString(elem.StrVal) {
+				allErrs = append(allErrs, field.Invalid(idxPath, elem.StrVal, "must be a range in the form 'start-end'"))
+			} else if _, _, err := apiutil.ParseRange(elem.StrVal); err != nil {
+				allErrs = append(allErrs, field.Invalid(idxPath, elem.StrVal, err.Error()))
 			}
-			if elem.Type == intstr.Int && elem.IntVal < 0 {
-				allErrs = append(allErrs, field.Invalid(fldPath.Root(), spec.ReserveOrdinals,
-					fmt.Sprintf("%d th reserve ordinal is negative: %d", i, elem.IntVal)))
+		case intstr.Int:
+			if elem.IntVal < 0 {
+				allErrs = append(allErrs, field.Invalid(idxPath, elem.IntVal, "must be greater than or equal to 0"))
 			}
 		}
 	}
@@ -116,7 +113,7 @@ func validateRollingUpdateStatefulSetStrategyTypeUnorderedUpdate(spec *appsv1bet
 
 	if spec.UpdateStrategy.RollingUpdate.UnorderedUpdate != nil {
 		if apps.ParallelPodManagement != spec.PodManagementPolicy {
-			allErrs = append(allErrs, field.Required(fldPath.Child("updateStrategy").
+			allErrs = append(allErrs, field.Forbidden(fldPath.Child("updateStrategy").
 				Child("rollingUpdate").Child("unorderedUpdate"),
 				"unorderedUpdate can only work with Parallel PodManagementPolicyType"))
 		}
@@ -290,9 +287,9 @@ func validatePodUpdatePolicy(spec *appsv1beta1.StatefulSetSpec, fldPath *field.P
 
 func validateMaxUnavailableField(maxUnavailable *intstr.IntOrString, spec *appsv1beta1.StatefulSetSpec, fldPath *field.Path) field.ErrorList {
 	allErrs := appsvalidation.ValidatePositiveIntOrPercent(*maxUnavailable, fldPath)
-	if maxUnavailable, err := intstr.GetValueFromIntOrPercent(intstr.ValueOrDefault(maxUnavailable, intstr.FromInt(1)), 1, true); err != nil {
+	if value, err := intstr.GetValueFromIntOrPercent(intstr.ValueOrDefault(maxUnavailable, intstr.FromInt(1)), 1, true); err != nil {
 		allErrs = append(allErrs, field.Invalid(fldPath, maxUnavailable, fmt.Sprintf("getValueFromIntOrPercent error: %v", err)))
-	} else if maxUnavailable < 1 {
+	} else if value < 1 {
 		allErrs = append(allErrs, field.Invalid(fldPath, maxUnavailable, "should not be less than 1"))
 	}
 	if apps.ParallelPodManagement != spec.PodManagementPolicy &&
