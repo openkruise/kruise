@@ -2,6 +2,7 @@ package calculator
 
 import (
 	"fmt"
+	"math"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 )
@@ -18,6 +19,14 @@ func (v *Value) String() string {
 		return v.Quantity.String()
 	}
 	return fmt.Sprintf("%g", v.Number)
+}
+
+// roundToInt64 converts an intermediate floating point result to the nearest
+// integer. A plain int64() conversion truncates, so the binary representation
+// error of float64 would drop a whole milli-unit from the result, e.g.
+// 100*0.29 is 28.999999999999996 and would become 28 instead of 29.
+func roundToInt64(f float64) int64 {
+	return int64(math.Round(f))
 }
 
 // Calculator represents a calculator instance with its own state
