@@ -78,6 +78,9 @@ func (h *ImageListPullJobCreateUpdateHandler) Handle(ctx context.Context, req ad
 	return admission.Errored(http.StatusBadRequest, fmt.Errorf("unsupported version: %s", req.AdmissionRequest.Resource.Version))
 }
 
+// defaultTimeoutSeconds is the pullPolicy.timeoutSeconds that ImagePullJob defaults to.
+const defaultTimeoutSeconds = 600
+
 func validate(obj *appsv1alpha1.ImageListPullJob) error {
 	if obj.Spec.Selector != nil {
 		if obj.Spec.Selector.MatchLabels != nil || obj.Spec.Selector.MatchExpressions != nil {
@@ -148,7 +151,16 @@ func validate(obj *appsv1alpha1.ImageListPullJob) error {
 
 	switch obj.Spec.CompletionPolicy.Type {
 	case appsv1alpha1.Always:
-	// is a no-op here.No need to do parameter dependency verification in this type.
+		// Each child ImagePullJob gets this template, so the ImagePullJob webhook check has to pass here too.
+		if obj.Spec.CompletionPolicy.ActiveDeadlineSeconds != nil {
+			timeoutSeconds := int32(defaultTimeoutSeconds)
+			if obj.Spec.PullPolicy != nil && obj.Spec.PullPolicy.TimeoutSeconds != nil {
+				timeoutSeconds = *obj.Spec.PullPolicy.TimeoutSeconds
+			}
+			if int64(timeoutSeconds) > *obj.Spec.CompletionPolicy.ActiveDeadlineSeconds {
+				return fmt.Errorf("completionPolicy.activeDeadlineSeconds must be greater than pullPolicy.timeoutSeconds(%d)", timeoutSeconds)
+			}
+		}
 	case appsv1alpha1.Never:
 		if obj.Spec.CompletionPolicy.ActiveDeadlineSeconds != nil || obj.Spec.CompletionPolicy.TTLSecondsAfterFinished != nil {
 			return fmt.Errorf("activeDeadlineSeconds and ttlSecondsAfterFinished can only work with Always CompletionPolicyType")
@@ -230,7 +242,16 @@ func validateV1beta1(obj *appsv1beta1.ImageListPullJob) error {
 
 	switch obj.Spec.CompletionPolicy.Type {
 	case appsv1beta1.Always:
-	// is a no-op here.No need to do parameter dependency verification in this type.
+		// Each child ImagePullJob gets this template, so the ImagePullJob webhook check has to pass here too.
+		if obj.Spec.CompletionPolicy.ActiveDeadlineSeconds != nil {
+			timeoutSeconds := int32(defaultTimeoutSeconds)
+			if obj.Spec.PullPolicy != nil && obj.Spec.PullPolicy.TimeoutSeconds != nil {
+				timeoutSeconds = *obj.Spec.PullPolicy.TimeoutSeconds
+			}
+			if int64(timeoutSeconds) > *obj.Spec.CompletionPolicy.ActiveDeadlineSeconds {
+				return fmt.Errorf("completionPolicy.activeDeadlineSeconds must be greater than pullPolicy.timeoutSeconds(%d)", timeoutSeconds)
+			}
+		}
 	case appsv1beta1.Never:
 		if obj.Spec.CompletionPolicy.ActiveDeadlineSeconds != nil || obj.Spec.CompletionPolicy.TTLSecondsAfterFinished != nil {
 			return fmt.Errorf("activeDeadlineSeconds and ttlSecondsAfterFinished can only work with Always CompletionPolicyType")
