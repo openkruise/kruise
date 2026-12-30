@@ -193,11 +193,14 @@ func (r *ReconcileImageListPullJob) Reconcile(_ context.Context, request reconci
 		}
 	}
 
-	// 3. Calculate the new status for this job
-	newStatus := r.calculateStatus(job, imagePullJobsMap)
-
-	// 4. Compute ImagePullJobActions
+	// 3. Compute ImagePullJobActions
 	needToCreate, needToDelete := r.computeImagePullJobActions(job, imagePullJobsMap, hash)
+
+	// 4. Calculate the new status for this job
+	for _, imagePullJob := range needToDelete {
+		delete(imagePullJobsMap, imagePullJob.Spec.Image)
+	}
+	newStatus := r.calculateStatus(job, imagePullJobsMap)
 
 	// 5. Sync ImagePullJob
 	err = r.syncImagePullJob(job, needToCreate, needToDelete)
