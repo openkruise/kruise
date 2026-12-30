@@ -152,9 +152,10 @@ func (cs *CloneSet) ConvertFrom(src conversion.Hub) error {
 			MaxUnavailable: csv1beta1.Spec.ScaleStrategy.MaxUnavailable,
 			// Convert EnablePVCReuse (v1beta1) to DisablePVCReuse (v1alpha1) with inverted logic
 			DisablePVCReuse: !csv1beta1.Spec.ScaleStrategy.EnablePVCReuse,
-			// Note: v1beta1's ExcludePreparingDelete field is not converted back to v1alpha1
-			// because v1alpha1 uses label-based configuration only
 		}
+
+		// v1alpha1 has no ExcludePreparingDelete field and uses a label instead
+		cs.Labels = convertExcludePreparingDeleteFromV1beta1(csv1beta1.Spec.ScaleStrategy.ExcludePreparingDelete, cs.Labels)
 
 		// Convert UpdateStrategy
 		// Map v1beta1 Type and PodUpdatePolicy back to v1alpha1 Type
@@ -338,6 +339,26 @@ func convertInPlaceUpdateStrategyToV1beta1(src *appspub.InPlaceUpdateStrategy, a
 		}
 	}
 
+	return dst
+}
+
+// convertExcludePreparingDeleteFromV1beta1 returns labels that carry the v1beta1 ExcludePreparingDelete value,
+// so that a v1alpha1 client writing the object back does not change it. The given map is not modified,
+// because it is shared with the v1beta1 object.
+func convertExcludePreparingDeleteFromV1beta1(exclude bool, labels map[string]string) map[string]string {
+	if exclude == (labels[CloneSetScalingExcludePreparingDeleteKey] == "true") {
+		return labels
+	}
+
+	dst := make(map[string]string, len(labels)+1)
+	for k, v := range labels {
+		dst[k] = v
+	}
+	if exclude {
+		dst[CloneSetScalingExcludePreparingDeleteKey] = "true"
+	} else {
+		delete(dst, CloneSetScalingExcludePreparingDeleteKey)
+	}
 	return dst
 }
 
