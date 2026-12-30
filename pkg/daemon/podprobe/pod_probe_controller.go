@@ -192,6 +192,7 @@ func enqueue(queue workqueue.Interface, obj *appsv1alpha1.NodePodProbe) {
 func (c *Controller) Run(stop <-chan struct{}) {
 	defer utilruntime.HandleCrash()
 	defer c.queue.ShutDown()
+	defer c.updateQueue.ShutDown()
 
 	klog.Info("Starting informer for NodePodProbe")
 	go c.nodePodProbeInformer.Run(stop)
@@ -258,9 +259,9 @@ func (c *Controller) sync() error {
 			key.probeName = probe.Name
 			validWorkers[key] = struct{}{}
 			if worker, ok := c.workers[key]; ok {
-				if !reflect.DeepEqual(probe.Probe, worker.getProbeSpec()) {
+				if workerSpec := worker.getProbeSpec(); !reflect.DeepEqual(&probe.Probe, workerSpec) {
 					klog.InfoS("NodePodProbe pod container probe changed",
-						"podUID", key.podUID, "containerName", key.containerName, "from", commonutil.DumpJSON(worker.getProbeSpec()), "to", commonutil.DumpJSON(probe.Probe))
+						"podUID", key.podUID, "containerName", key.containerName, "from", commonutil.DumpJSON(workerSpec), "to", commonutil.DumpJSON(probe.Probe))
 					worker.updateProbeSpec(&probe.Probe)
 				}
 				continue
@@ -293,10 +294,10 @@ func (c *Controller) processUpdateWorkItem() bool {
 	err := c.syncUpdateNodePodProbeStatus()
 	if err == nil {
 		// No error, tell the queue to stop tracking history
-		c.queue.Forget(key)
+		c.updateQueue.Forget(key)
 	} else {
 		// requeue the item to work on later
-		c.queue.AddRateLimited(key)
+		c.updateQueue.AddRateLimited(key)
 	}
 
 	return true
@@ -353,7 +354,7 @@ func (c *Controller) syncUpdateNodePodProbeStatus() error {
 		// update probe result in status
 		updateNodePodProbeStatus(update, newStatus)
 	}
-	if reflect.DeepEqual(npp.Status, newStatus) {
+	if reflect.DeepEqual(&npp.Status, newStatus) {
 		return nil
 	}
 	nppClone := npp.DeepCopy()
