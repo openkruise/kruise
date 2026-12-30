@@ -61,5 +61,6 @@ func FuzzValidateUnitedDeploymentSpec(f *testing.F) {
 		}
 
 		_ = validateUnitedDeploymentSpecV1beta1(&betaObj.Spec, field.NewPath("spec"))
+		_ = validateCloneSetTemplateV1beta1(&betaObj.Spec, field.NewPath("spec"))
 	})
 }

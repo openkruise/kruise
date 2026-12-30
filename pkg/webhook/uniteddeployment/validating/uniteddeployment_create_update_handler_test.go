@@ -326,3 +326,61 @@ func newAlphaDeploymentUnitedDeploymentForValidation(t *testing.T) *appsv1alpha1
 	require.NoError(t, alphaObj.ConvertFrom(newBetaDeploymentUnitedDeploymentForValidation()))
 	return alphaObj
 }
+
+func TestUnitedDeploymentCreateUpdateHandlerHandleV1beta1CloneSetTemplate(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, apis.AddToScheme(scheme))
+	handler := &UnitedDeploymentCreateUpdateHandler{
+		Decoder: admission.NewDecoder(scheme),
+	}
+
+	// updates must carry the resourceVersion of the stored object
+	valid := newCloneSetUnitedDeploymentV1beta1()
+	valid.ResourceVersion = "1"
+	validWithNewImage := valid.DeepCopy()
+	validWithNewImage.Spec.Template.CloneSetTemplate.Spec.Template.Spec.Containers[0].Image = "nginx:1.27"
+	invalid := valid.DeepCopy()
+	invalid.Spec.Template.CloneSetTemplate.Spec.Template.Spec.Containers[0].Image = ""
+	invalidWithFinalizer := invalid.DeepCopy()
+	invalidWithFinalizer.Finalizers = []string{"example.com/cleanup"}
+	invalidWithNewLabel := invalid.DeepCopy()
+	invalidWithNewLabel.Labels = map[string]string{"team": "a"}
+
+	cases := []struct {
+		name        string
+		operation   admissionv1.Operation
+		obj, oldObj *appsv1beta1.UnitedDeployment
+		wantAllowed bool
+	}{
+		{name: "create with an invalid cloneSetTemplate", operation: admissionv1.Create, obj: invalid},
+		{name: "update that makes the cloneSetTemplate invalid", operation: admissionv1.Update, obj: invalid, oldObj: valid},
+		{name: "update of a stored object whose cloneSetTemplate is already invalid, adding a label and removing a finalizer", operation: admissionv1.Update, obj: invalidWithNewLabel, oldObj: invalidWithFinalizer, wantAllowed: true},
+		{name: "update that keeps the cloneSetTemplate valid", operation: admissionv1.Update, obj: validWithNewImage, oldObj: valid, wantAllowed: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := admissionv1.AdmissionRequest{
+				Operation: tc.operation,
+				Resource: metav1.GroupVersionResource{
+					Group:    appsv1beta1.GroupVersion.Group,
+					Version:  appsv1beta1.GroupVersion.Version,
+					Resource: "uniteddeployments",
+				},
+			}
+			raw, err := json.Marshal(tc.obj)
+			require.NoError(t, err)
+			req.Object = runtime.RawExtension{Raw: raw}
+			if tc.oldObj != nil {
+				oldRaw, err := json.Marshal(tc.oldObj)
+				require.NoError(t, err)
+				req.OldObject = runtime.RawExtension{Raw: oldRaw}
+			}
+
+			resp := handler.Handle(context.Background(), admission.Request{AdmissionRequest: req})
+			require.Equal(t, tc.wantAllowed, resp.Allowed, "response: %v", resp.Result)
+			if !tc.wantAllowed {
+				require.Contains(t, resp.Result.Message, "spec.template.cloneSetTemplate.spec.template.spec.containers[0].image: Required value")
+			}
+		})
+	}
+}

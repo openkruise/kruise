@@ -1390,3 +1390,245 @@ func convertAlphaUnitedDeploymentToV1beta1(alphaObj *appsv1alpha1.UnitedDeployme
 	}
 	return betaObj, nil
 }
+
+func newCloneSetUnitedDeploymentV1beta1() *appsv1beta1.UnitedDeployment {
+	replicas := int32(1)
+	subsetReplicas := intstr.FromInt32(1)
+	return &appsv1beta1.UnitedDeployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: metav1.NamespaceDefault},
+		Spec: appsv1beta1.UnitedDeploymentSpec{
+			Replicas: &replicas,
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "demo"}},
+			Template: appsv1beta1.SubsetTemplate{
+				CloneSetTemplate: &appsv1beta1.CloneSetTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "demo"}},
+					Spec: appsv1beta1.CloneSetSpec{
+						Template: corev1.PodTemplateSpec{
+							ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "demo"}},
+							Spec: corev1.PodSpec{
+								Containers: []corev1.Container{{Name: "main", Image: "nginx"}},
+							},
+						},
+					},
+				},
+			},
+			Topology: appsv1beta1.Topology{
+				Subsets: []appsv1beta1.Subset{{Name: "subset-a", Replicas: &subsetReplicas}},
+			},
+		},
+	}
+}
+
+func TestValidateUnitedDeploymentV1beta1CloneSetTemplate(t *testing.T) {
+	const templatePath = "spec.template.cloneSetTemplate"
+	zero := intstr.FromInt32(0)
+	cases := []struct {
+		name   string
+		mutate func(ud *appsv1beta1.UnitedDeployment)
+		// the field and type of each expected error, in order
+		wantErrs []*field.Error
+	}{
+		{
+			name:   "valid template",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {},
+		},
+		{
+			name: "template labels miss a label that selector.matchLabels adds",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Labels = nil
+			},
+		},
+		{
+			name: "selector matchExpressions on the subset-name label the controller sets",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Selector.MatchExpressions = []metav1.LabelSelectorRequirement{
+					{Key: appsv1beta1.SubSetNameLabelKey, Operator: metav1.LabelSelectorOpExists},
+				}
+			},
+		},
+		{
+			name: "volumeMount of a volumeClaimTemplate",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				spec := &ud.Spec.Template.CloneSetTemplate.Spec
+				spec.VolumeClaimTemplates = []corev1.PersistentVolumeClaim{{ObjectMeta: metav1.ObjectMeta{Name: "data"}}}
+				spec.Template.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "data", MountPath: "/data"}}
+			},
+		},
+		{
+			name: "partition that the controller replaces",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				partition := intstr.FromString("not-a-percentage")
+				ud.Spec.Template.CloneSetTemplate.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateCloneSetStrategy{Partition: &partition}
+			},
+		},
+		{
+			name: "rollingUpdate without maxUnavailable, which the CloneSet defaults set",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateCloneSetStrategy{
+					PodUpdatePolicy: appsv1beta1.InPlaceIfPossibleCloneSetPodUpdateStrategyType,
+				}
+			},
+		},
+		{
+			name: "OnDelete without rollingUpdate",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.UpdateStrategy.Type = appsv1beta1.OnDeleteCloneSetUpdateStrategyType
+			},
+		},
+		{
+			name: "UnitedDeployment name of 63 characters",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Name = strings.Repeat("a", 63)
+			},
+		},
+		{
+			name: "template labels with subset-name and controller-revision-hash values that the controller replaces",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Labels[appsv1beta1.SubSetNameLabelKey] = "bad value!"
+				ud.Spec.Template.CloneSetTemplate.Labels[appsv1beta1.ControllerRevisionHashLabelKey] = strings.Repeat("a", 70)
+			},
+		},
+		{
+			name: "pod template label controller-revision-hash with a value that the controller replaces",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.Template.Labels[appsv1beta1.ControllerRevisionHashLabelKey] = strings.Repeat("a", 70)
+			},
+		},
+		{
+			name: "template replicas that the controller replaces",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				replicas := int32(-1)
+				ud.Spec.Template.CloneSetTemplate.Spec.Replicas = &replicas
+			},
+		},
+		{
+			name: "selector matchExpressions on the controller-revision-hash label the controller sets",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Selector.MatchExpressions = []metav1.LabelSelectorRequirement{
+					{Key: appsv1beta1.ControllerRevisionHashLabelKey, Operator: metav1.LabelSelectorOpExists},
+				}
+			},
+		},
+		{
+			name: "template labels do not match selector matchExpressions",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Selector.MatchExpressions = []metav1.LabelSelectorRequirement{
+					{Key: "tier", Operator: metav1.LabelSelectorOpIn, Values: []string{"web"}},
+				}
+				ud.Spec.Template.CloneSetTemplate.Spec.Template.Labels["tier"] = "web"
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".metadata.labels", Type: field.ErrorTypeInvalid}},
+		},
+		{
+			name: "pod template labels do not match selector",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.Template.Labels = map[string]string{"app": "other"}
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.template.metadata.labels", Type: field.ErrorTypeInvalid}},
+		},
+		{
+			name: "container without image",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.Template.Spec.Containers[0].Image = ""
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.template.spec.containers[0].image", Type: field.ErrorTypeRequired}},
+		},
+		{
+			name: "restartPolicy Never",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.template.spec.restartPolicy", Type: field.ErrorTypeNotSupported}},
+		},
+		{
+			name: "activeDeadlineSeconds",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				activeDeadlineSeconds := int64(10)
+				ud.Spec.Template.CloneSetTemplate.Spec.Template.Spec.ActiveDeadlineSeconds = &activeDeadlineSeconds
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.template.spec.activeDeadlineSeconds", Type: field.ErrorTypeForbidden}},
+		},
+		{
+			name: "volumeMount of neither a volume nor a volumeClaimTemplate",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.Template.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "data", MountPath: "/data"}}
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.template.spec.containers[0].volumeMounts[0].name", Type: field.ErrorTypeNotFound}},
+		},
+		{
+			name: "invalid label key",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Labels["bad key"] = "x"
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".metadata.labels", Type: field.ErrorTypeInvalid}},
+		},
+		{
+			name: "label value of 70 characters",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Labels["long"] = strings.Repeat("a", 70)
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".metadata.labels", Type: field.ErrorTypeInvalid}},
+		},
+		{
+			name: "invalid annotation key",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Annotations = map[string]string{"bad key": "x"}
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".metadata.annotations", Type: field.ErrorTypeInvalid}},
+		},
+		{
+			name: "maxUnavailable and maxSurge both 0",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateCloneSetStrategy{MaxUnavailable: &zero, MaxSurge: &zero}
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.updateStrategy.rollingUpdate.maxUnavailable", Type: field.ErrorTypeInvalid}},
+		},
+		{
+			name: "duplicate podsToDelete",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.ScaleStrategy.PodsToDelete = []string{"pod-a", "pod-a"}
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.scaleStrategy.podsToDelete", Type: field.ErrorTypeInvalid}},
+		},
+		{
+			name: "unknown podUpdatePolicy",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.UpdateStrategy.RollingUpdate = &appsv1beta1.RollingUpdateCloneSetStrategy{PodUpdatePolicy: "Bogus"}
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.updateStrategy.rollingUpdate.podUpdatePolicy", Type: field.ErrorTypeInvalid}},
+		},
+		{
+			name: "unknown updateStrategy type",
+			mutate: func(ud *appsv1beta1.UnitedDeployment) {
+				ud.Spec.Template.CloneSetTemplate.Spec.UpdateStrategy.Type = "Bogus"
+			},
+			wantErrs: []*field.Error{{Field: templatePath + ".spec.updateStrategy.type", Type: field.ErrorTypeInvalid}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ud := newCloneSetUnitedDeploymentV1beta1()
+			tc.mutate(ud)
+
+			errs := validateUnitedDeploymentV1beta1(ud)
+			if len(errs) != len(tc.wantErrs) {
+				t.Fatalf("expected %d errors, got %v", len(tc.wantErrs), errs)
+			}
+			for i, err := range errs {
+				if err.Field != tc.wantErrs[i].Field || err.Type != tc.wantErrs[i].Type {
+					t.Errorf("expected error %d to be %s at %s, got %v", i, tc.wantErrs[i].Type, tc.wantErrs[i].Field, err)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateUnitedDeploymentV1beta1CloneSetTemplateWithoutSelector(t *testing.T) {
+	ud := newCloneSetUnitedDeploymentV1beta1()
+	ud.Spec.Selector = nil
+
+	errs := validateUnitedDeploymentV1beta1(ud)
+	if len(errs) != 1 || errs[0].Field != "spec.selector" || errs[0].Type != field.ErrorTypeRequired {
+		t.Fatalf("expected only a spec.selector Required error, got %v", errs)
+	}
+}
