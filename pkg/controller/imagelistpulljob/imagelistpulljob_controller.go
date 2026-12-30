@@ -263,8 +263,9 @@ func (r *ReconcileImageListPullJob) calculateStatus(job *appsv1beta1.ImageListPu
 	// record the failed image status
 	var failedImageStatuses []*appsv1beta1.FailedImageStatus
 
-	for _, imagePullJob := range imagePullJobs {
-		if imagePullJob.Status.StartTime == nil {
+	for _, image := range job.Spec.Images {
+		imagePullJob := imagePullJobs[image]
+		if imagePullJob == nil || imagePullJob.Status.StartTime == nil {
 			continue
 		}
 

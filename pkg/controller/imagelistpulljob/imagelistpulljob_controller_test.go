@@ -50,6 +50,30 @@ func init() {
 	utilruntime.Must(appsv1beta1.AddToScheme(testscheme))
 }
 
+func TestCalculateStatusIgnoresRemovedImage(t *testing.T) {
+	now := metav1.Now()
+	job := &appsv1beta1.ImageListPullJob{}
+	job.Spec.Images = []string{"busybox:1.35"}
+	job.Spec.CompletionPolicy.Type = appsv1beta1.Always
+	children := map[string]*appsv1beta1.ImagePullJob{
+		"nginx:1.9.1": {
+			Spec:   appsv1beta1.ImagePullJobSpec{Image: "nginx:1.9.1"},
+			Status: appsv1beta1.ImagePullJobStatus{StartTime: &now, CompletionTime: &now, Desired: 1, Succeeded: 1},
+		},
+		"busybox:1.35": {
+			Spec:   appsv1beta1.ImagePullJobSpec{Image: "busybox:1.35"},
+			Status: appsv1beta1.ImagePullJobStatus{StartTime: &now, Desired: 1, Active: 1},
+		},
+	}
+
+	r := ReconcileImageListPullJob{clock: clock.RealClock{}}
+	status := r.calculateStatus(job, children)
+	assert.Equal(t, int32(1), status.Active)
+	assert.Zero(t, status.Completed)
+	assert.Zero(t, status.Succeeded)
+	assert.Nil(t, status.CompletionTime)
+}
+
 func TestReconcile(t *testing.T) {
 	now := metav1.Now()
 	instance := &appsv1beta1.ImageListPullJob{
