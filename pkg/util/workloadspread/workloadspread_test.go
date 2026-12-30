@@ -1212,7 +1212,11 @@ func TestWorkloadSpreadMutatingPod(t *testing.T) {
 				t.Logf("expect ws status: %+v", expectWS.Status.VersionedSubsetStatuses)
 				t.Fatalf("workloadSpread DeepEqual failed")
 			}
-			_ = util.GlobalCache.Delete(workloadSpreadIn)
+			// The handler caches client-returned objects, whose TypeMeta is
+			// stripped on decode; delete with the same empty-GVK cache key.
+			cacheKeyObj := workloadSpreadIn.DeepCopy()
+			cacheKeyObj.TypeMeta = metav1.TypeMeta{}
+			_ = util.GlobalCache.Delete(cacheKeyObj)
 		})
 	}
 }

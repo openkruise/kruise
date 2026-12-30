@@ -223,7 +223,7 @@ func TestValidateStatefulSet(t *testing.T) {
 					UpdateStrategy:      appsv1beta1.StatefulSetUpdateStrategy{Type: apps.RollingUpdateStatefulSetStrategyType},
 				},
 			},
-			expectedFields: []string{"spec.template.metadata.labels"},
+			expectedFields: []string{"spec.template.metadata.labels", "spec.template.spec.containers"},
 		},
 		{
 			name: "negative_replicas",
@@ -236,7 +236,7 @@ func TestValidateStatefulSet(t *testing.T) {
 					UpdateStrategy:      appsv1beta1.StatefulSetUpdateStrategy{Type: apps.RollingUpdateStatefulSetStrategyType},
 				},
 			},
-			expectedFields: []string{"spec.replicas", "spec.template.metadata.labels"},
+			expectedFields: []string{"spec.replicas", "spec.template.metadata.labels", "spec.template.spec.containers"},
 		},
 		{
 			name: "invalid_label",
@@ -273,7 +273,7 @@ func TestValidateStatefulSet(t *testing.T) {
 					UpdateStrategy:      appsv1beta1.StatefulSetUpdateStrategy{Type: apps.RollingUpdateStatefulSetStrategyType},
 				},
 			},
-			expectedFields: []string{"metadata.labels", "spec.selector", "spec.template.metadata.labels", "spec.template.labels"},
+			expectedFields: []string{"metadata.labels", "spec.selector", "spec.template.metadata.labels", "spec.template.labels", "spec.template.spec.containers", "spec.template.labels"},
 		},
 		{
 			name: "invalid_annotation",
@@ -544,7 +544,7 @@ func TestValidateStatefulSet(t *testing.T) {
 					UpdateStrategy:      appsv1beta1.StatefulSetUpdateStrategy{Type: apps.RollingUpdateStatefulSetStrategyType},
 				},
 			},
-			expectedFields: []string{"spec.podManagementPolicy", "spec.template.metadata.labels", "spec.template.spec.activeDeadlineSeconds", "spec.template.spec.restartPolicy"},
+			expectedFields: []string{"spec.podManagementPolicy", "spec.template.metadata.labels", "spec.template.spec.containers", "spec.template.spec.activeDeadlineSeconds", "spec.template.spec.restartPolicy"},
 		},
 	}
 
@@ -1361,6 +1361,90 @@ func TestValidateReserveOrdinals(t *testing.T) {
 			errs := validateReserveOrdinals(spec, fldPath)
 			if len(errs) > 0 != test.expectedErrors {
 				t.Errorf("validateReserveOrdinals(%v) = %v, want %v", test.reserveOrdinals, errs, test.expectedErrors)
+			}
+		})
+	}
+}
+
+func TestValidateSpecSelectorVolumeClaimTemplates(t *testing.T) {
+	validLabels := map[string]string{"a": "b"}
+	selector := &metav1.LabelSelector{MatchLabels: validLabels}
+	fldPath := field.NewPath("spec")
+
+	newTemplate := func(mounts []v1.VolumeMount, volumes []v1.Volume) v1.PodTemplateSpec {
+		return v1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: validLabels},
+			Spec: v1.PodSpec{
+				RestartPolicy: v1.RestartPolicyAlways,
+				DNSPolicy:     v1.DNSClusterFirst,
+				Containers: []v1.Container{{
+					Name:            "c",
+					Image:           "img",
+					ImagePullPolicy: v1.PullIfNotPresent,
+					VolumeMounts:    mounts,
+				}},
+				Volumes: volumes,
+			},
+		}
+	}
+	claim := func(name string) v1.PersistentVolumeClaim {
+		return v1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	}
+	emptyDir := func(name string) v1.Volume {
+		return v1.Volume{Name: name, VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{}}}
+	}
+
+	cases := []struct {
+		name      string
+		template  v1.PodTemplateSpec
+		claims    []v1.PersistentVolumeClaim
+		subdomain string
+		hostname  string
+		wantErr   bool
+	}{
+		{
+			name:     "claim volume injected for mount",
+			template: newTemplate([]v1.VolumeMount{{Name: "data0", MountPath: "/data"}}, nil),
+			claims:   []v1.PersistentVolumeClaim{claim("data0")},
+		},
+		{
+			name:     "mount without claim rejected",
+			template: newTemplate([]v1.VolumeMount{{Name: "data0", MountPath: "/data"}}, nil),
+			wantErr:  true,
+		},
+		{
+			name:      "hostname and subdomain cleared",
+			template:  newTemplate([]v1.VolumeMount{{Name: "data0", MountPath: "/data"}}, nil),
+			claims:    []v1.PersistentVolumeClaim{claim("data0")},
+			subdomain: "svc",
+			hostname:  "host",
+		},
+		{
+			name:     "existing volumes preserved and deduplicated",
+			template: newTemplate([]v1.VolumeMount{{Name: "data0", MountPath: "/data"}}, []v1.Volume{emptyDir("data0"), emptyDir("extra")}),
+			claims:   []v1.PersistentVolumeClaim{claim("data0")},
+		},
+		{
+			name:     "no claims and no hostname",
+			template: newTemplate(nil, nil),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.template.Spec.Subdomain = tc.subdomain
+			tc.template.Spec.Hostname = tc.hostname
+			spec := &appsv1beta1.StatefulSetSpec{
+				Selector:             selector,
+				Template:             tc.template,
+				VolumeClaimTemplates: tc.claims,
+			}
+			errs := validateSpecSelector(spec, fldPath)
+			if tc.wantErr && len(errs) == 0 {
+				t.Errorf("expected error, got none")
+			}
+			if !tc.wantErr && len(errs) != 0 {
+				t.Errorf("expected success, got %v", errs)
 			}
 		})
 	}

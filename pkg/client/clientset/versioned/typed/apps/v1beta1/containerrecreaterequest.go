@@ -1,5 +1,5 @@
 /*
-Copyright 2026 The Kruise Authors.
+Copyright 2025 The Kruise Authors.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -63,9 +63,7 @@ func newContainerRecreateRequests(c *AppsV1beta1Client, namespace string) *conta
 			scheme.ParameterCodec,
 			namespace,
 			func() *appsv1beta1.ContainerRecreateRequest { return &appsv1beta1.ContainerRecreateRequest{} },
-			func() *appsv1beta1.ContainerRecreateRequestList {
-				return &appsv1beta1.ContainerRecreateRequestList{}
-			},
+			func() *appsv1beta1.ContainerRecreateRequestList { return &appsv1beta1.ContainerRecreateRequestList{} },
 		),
 	}
 }

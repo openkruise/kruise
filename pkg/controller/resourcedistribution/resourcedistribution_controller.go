@@ -344,7 +344,7 @@ func (r *ReconcileResourceDistribution) handleErrors(errLists ...[]*UnexpectedEr
 		switch conditions[i].Type {
 		case appsv1beta1.ResourceDistributionConflictOccurred, appsv1beta1.ResourceDistributionNamespaceNotExists:
 		default:
-			errList = append(errList, field.InternalError(field.NewPath(string(conditions[i].Type)), fmt.Errorf(conditions[i].Reason)))
+			errList = append(errList, field.InternalError(field.NewPath(string(conditions[i].Type)), fmt.Errorf("%s", conditions[i].Reason)))
 		}
 	}
 	return conditions, errList

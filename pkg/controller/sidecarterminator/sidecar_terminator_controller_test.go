@@ -580,7 +580,7 @@ func TestKruiseDaemonStrategy(t *testing.T) {
 			realBy, _ := json.Marshal(realCRR)
 			expectBy, _ := json.Marshal(expectCRR)
 			if !(expectCRR == nil && errors.IsNotFound(err) || reflect.DeepEqual(realBy, expectBy)) {
-				t.Fatal("Get unexpected CRR")
+				t.Fatalf("Get unexpected CRR: expect %s, got %s (err: %v)", expectBy, realBy, err)
 			}
 
 			pod := &corev1.Pod{}

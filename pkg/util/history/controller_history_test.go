@@ -84,7 +84,7 @@ func TestRevisionHistory(t *testing.T) {
 	}
 
 	selector, _ := util.ValidatedLabelSelectorAsSelector(parent.Spec.Selector)
-	gotRevisions, err := historyControl.ListControllerRevisions(parent, selector)
+	gotRevisions, err := historyControl.ListControllerRevisions(parent, appsv1alpha1.GroupVersion.WithKind("CloneSet"), selector)
 	if err != nil {
 		t.Fatalf("Failed to list revisions: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRevisionHistory(t *testing.T) {
 		t.Fatalf("Failed to delete revision: %v", err)
 	}
 
-	gotRevisions, err = historyControl.ListControllerRevisions(parent, selector)
+	gotRevisions, err = historyControl.ListControllerRevisions(parent, appsv1alpha1.GroupVersion.WithKind("CloneSet"), selector)
 	if err != nil {
 		t.Fatalf("Failed to list revisions: %v", err)
 	}

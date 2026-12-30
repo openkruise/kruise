@@ -19,14 +19,17 @@ package kuberuntime
 
 import (
 	"context"
+	"fmt"
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	criapi "k8s.io/cri-api/pkg/apis"
+	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
+	kubelettypes "k8s.io/kubelet/pkg/types"
 	kubeletcontainer "k8s.io/kubernetes/pkg/kubelet/container"
 	kubeletlifecycle "k8s.io/kubernetes/pkg/kubelet/lifecycle"
-	kubelettypes "k8s.io/kubernetes/pkg/kubelet/types"
+	kubetypes "k8s.io/kubernetes/pkg/kubelet/types"
 )
 
 const (
@@ -47,16 +50,45 @@ func NewGenericRuntime(
 	runtimeName string,
 	runtimeService criapi.RuntimeService,
 	recorder record.EventRecorder,
-	httpClient kubelettypes.HTTPDoer,
+	httpClient kubetypes.HTTPDoer,
 ) Runtime {
 	kubeRuntimeManager := &genericRuntimeManager{
 		runtimeName:    runtimeName,
 		runtimeService: runtimeService,
 		recorder:       recorder,
 	}
-	kubeRuntimeManager.runner = kubeletlifecycle.NewHandlerRunner(httpClient, kubeRuntimeManager, kubeRuntimeManager, recorder)
+	kubeRuntimeManager.runner = kubeletlifecycle.NewHandlerRunner(httpClient, kubeRuntimeManager, &podStatusProvider{m: kubeRuntimeManager}, recorder)
 
 	return kubeRuntimeManager
+}
+
+// podStatusProvider adapts genericRuntimeManager to the lifecycle.podStatusProvider
+// interface required by kubeletlifecycle.NewHandlerRunner.
+type podStatusProvider struct {
+	m *genericRuntimeManager
+}
+
+func (p *podStatusProvider) GetPod(ctx context.Context, podUID types.UID) (*kubeletcontainer.Pod, error) {
+	containers, err := p.m.runtimeService.ListContainers(ctx, &runtimeapi.ContainerFilter{
+		LabelSelector: map[string]string{kubelettypes.KubernetesPodUIDLabel: string(podUID)},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("run ListContainers error: %v", err)
+	}
+	pod := &kubeletcontainer.Pod{ID: podUID}
+	for _, c := range containers {
+		labeledInfo := getContainerInfoFromLabels(c.Labels)
+		pod.Name, pod.Namespace = labeledInfo.PodName, labeledInfo.PodNamespace
+		pod.Containers = append(pod.Containers, &kubeletcontainer.Container{
+			ID:   kubeletcontainer.ContainerID{Type: p.m.runtimeName, ID: c.Id},
+			Name: labeledInfo.ContainerName,
+		})
+	}
+	return pod, nil
+}
+
+func (p *podStatusProvider) GetPodStatus(ctx context.Context, pod *kubeletcontainer.Pod) (*kubeletcontainer.PodStatus, error) {
+	return p.m.GetPodStatus(ctx, pod.ID, pod.Name, pod.Namespace)
 }
 
 type genericRuntimeManager struct {

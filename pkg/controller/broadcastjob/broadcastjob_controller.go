@@ -33,13 +33,16 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/retry"
 	v1helper "k8s.io/component-helpers/scheduling/corev1"
 	v1affinityhelper "k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 	"k8s.io/klog/v2"
+	fwk "k8s.io/kube-scheduler/framework"
 	kubecontroller "k8s.io/kubernetes/pkg/controller"
 	daemonsetutil "k8s.io/kubernetes/pkg/controller/daemon/util"
+	"k8s.io/kubernetes/pkg/features"
 	"k8s.io/kubernetes/pkg/scheduler/framework"
 	"k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodeaffinity"
 	"k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodename"
@@ -235,8 +238,9 @@ func (r *ReconcileBroadcastJob) Reconcile(_ context.Context, request reconcile.R
 	var pods []*corev1.Pod
 	for i := range podList.Items {
 		pod := &podList.Items[i]
-		controllerRef := metav1.GetControllerOf(pod)
-		if controllerRef != nil && controllerRef.Kind == job.Kind && controllerRef.UID == job.UID {
+		// Compare by UID only: clients strip TypeMeta on decode, so job.Kind
+		// is empty here. The label selector above already matches the job UID.
+		if metav1.IsControlledBy(pod, job) {
 			pods = append(pods, pod)
 		}
 	}
@@ -599,52 +603,56 @@ func checkNodeFitness(pod *corev1.Pod, node *corev1.Node) (bool, error) {
 	nodeInfo.SetNode(node)
 
 	if len(pod.Spec.NodeName) != 0 && pod.Spec.NodeName != node.Name {
-		return logPredicateFailedReason(node, framework.NewStatus(framework.UnschedulableAndUnresolvable, nodename.ErrReason))
+		return logPredicateFailedReason(node, fwk.NewStatus(fwk.UnschedulableAndUnresolvable, nodename.ErrReason))
 	}
 
 	if fitsNodeAffinity, _ := v1affinityhelper.GetRequiredNodeAffinity(pod).Match(node); !fitsNodeAffinity {
-		return logPredicateFailedReason(node, framework.NewStatus(framework.UnschedulableAndUnresolvable, nodeaffinity.ErrReasonPod))
+		return logPredicateFailedReason(node, fwk.NewStatus(fwk.UnschedulableAndUnresolvable, nodeaffinity.ErrReasonPod))
 	}
 
 	filterPredicate := func(t *corev1.Taint) bool {
 		// PodToleratesNodeTaints is only interested in NoSchedule and NoExecute taints.
 		return t.Effect == corev1.TaintEffectNoSchedule || t.Effect == corev1.TaintEffectNoExecute
 	}
-	taint, isUntolerated := v1helper.FindMatchingUntoleratedTaint(node.Spec.Taints, pod.Spec.Tolerations, filterPredicate)
+	taint, isUntolerated := v1helper.FindMatchingUntoleratedTaint(klog.Background(), node.Spec.Taints, pod.Spec.Tolerations, filterPredicate, utilfeature.DefaultFeatureGate.Enabled(features.TaintTolerationComparisonOperators))
 	if isUntolerated {
 		errReason := fmt.Sprintf("node(s) had taint {%s: %s}, that the pod didn't tolerate",
 			taint.Key, taint.Value)
-		return logPredicateFailedReason(node, framework.NewStatus(framework.UnschedulableAndUnresolvable, errReason))
+		return logPredicateFailedReason(node, fwk.NewStatus(fwk.UnschedulableAndUnresolvable, errReason))
 	}
 
 	// If pod tolerate unschedulable taint, it's also tolerate `node.Spec.Unschedulable`.
-	podToleratesUnschedulable := v1helper.TolerationsTolerateTaint(pod.Spec.Tolerations, &corev1.Taint{
+	podToleratesUnschedulable := v1helper.TolerationsTolerateTaint(klog.Background(), pod.Spec.Tolerations, &corev1.Taint{
 		Key:    corev1.TaintNodeUnschedulable,
 		Effect: corev1.TaintEffectNoSchedule,
-	})
+	}, utilfeature.DefaultFeatureGate.Enabled(features.TaintTolerationComparisonOperators))
 	if nodeInfo.Node().Spec.Unschedulable && !podToleratesUnschedulable {
-		return logPredicateFailedReason(node, framework.NewStatus(framework.UnschedulableAndUnresolvable, nodeunschedulable.ErrReasonUnschedulable))
+		return logPredicateFailedReason(node, fwk.NewStatus(fwk.UnschedulableAndUnresolvable, nodeunschedulable.ErrReasonUnschedulable))
 	}
 
-	insufficientResources := noderesources.Fits(pod, nodeInfo, noderesources.ResourceRequestsOptions{})
+	insufficientResources := noderesources.Fits(pod, nodeInfo, nil, noderesources.ResourceRequestsOptions{
+		EnablePodLevelResources:           utilfeature.DefaultFeatureGate.Enabled(features.PodLevelResources),
+		EnableDRAExtendedResource:         utilfeature.DefaultFeatureGate.Enabled(features.DRAExtendedResource),
+		EnableDRANodeAllocatableResources: utilfeature.DefaultFeatureGate.Enabled(features.DRANodeAllocatableResources),
+	})
 	if len(insufficientResources) != 0 {
 		// We will keep all failure reasons.
 		failureReasons := make([]string, 0, len(insufficientResources))
 		for _, r := range insufficientResources {
 			failureReasons = append(failureReasons, r.Reason)
 		}
-		return logPredicateFailedReason(node, framework.NewStatus(framework.Unschedulable, failureReasons...))
+		return logPredicateFailedReason(node, fwk.NewStatus(fwk.Unschedulable, failureReasons...))
 	}
 
 	return true, nil
 }
 
-func logPredicateFailedReason(node *corev1.Node, status *framework.Status) (bool, error) {
+func logPredicateFailedReason(node *corev1.Node, status *fwk.Status) (bool, error) {
 	if status.IsSuccess() {
 		return true, nil
 	}
 	for _, reason := range status.Reasons() {
-		klog.ErrorS(fmt.Errorf(reason), "Failed to predicate on node", "nodeName", node.Name)
+		klog.ErrorS(fmt.Errorf("%s", reason), "Failed to predicate on node", "nodeName", node.Name)
 	}
 	return status.IsSuccess(), status.AsError()
 }

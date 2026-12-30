@@ -134,7 +134,7 @@ func newCRRInformer(kruiseClient kruiseclient.Interface, nodeName string) cache.
 	}
 
 	im := cache.NewSharedIndexInformer(
-		&cache.ListWatch{
+		cache.ToListWatcherWithWatchListSemantics(&cache.ListWatch{
 			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
 				tweakListOptionsFunc(&options)
 				return kruiseClient.AppsV1beta1().ContainerRecreateRequests(v1.NamespaceAll).List(context.TODO(), options)
@@ -143,7 +143,7 @@ func newCRRInformer(kruiseClient kruiseclient.Interface, nodeName string) cache.
 				tweakListOptionsFunc(&options)
 				return kruiseClient.AppsV1beta1().ContainerRecreateRequests(v1.NamespaceAll).Watch(context.TODO(), options)
 			},
-		},
+		}, kruiseClient),
 		&appsv1beta1.ContainerRecreateRequest{},
 		0, // do not resync
 		cache.Indexers{CRRPodNameIndex: SpecPodNameIndexFunc, cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},

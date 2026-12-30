@@ -22,10 +22,12 @@ import (
 	"time"
 
 	oteltrace "go.opentelemetry.io/otel/trace"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	criapi "k8s.io/cri-api/pkg/apis"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 	criremote "k8s.io/cri-client/pkg"
 	"k8s.io/klog/v2"
+	"k8s.io/kubernetes/pkg/features"
 
 	runtimeimage "github.com/openkruise/kruise/pkg/daemon/criruntime/imageruntime"
 	daemonutil "github.com/openkruise/kruise/pkg/daemon/util"
@@ -93,8 +95,7 @@ func NewFactory(accountManager daemonutil.ImagePullAccountManager) (Factory, err
 			continue
 		}
 
-		logger := klog.Background()
-		runtimeService, err = criremote.NewRemoteRuntimeService(cfg.runtimeRemoteURI, time.Second*5, oteltrace.NewNoopTracerProvider(), &logger)
+		runtimeService, err = criremote.NewRemoteRuntimeService(context.TODO(), cfg.runtimeRemoteURI, time.Second*5, oteltrace.NewNoopTracerProvider(), utilfeature.DefaultFeatureGate.Enabled(features.CRIListStreaming))
 		if err != nil {
 			klog.ErrorS(err, "Failed to new runtime service", "runtimeType", cfg.runtimeType, "runtimeURI", cfg.runtimeURI, "runtimeRemoteURI", cfg.runtimeRemoteURI)
 			continue

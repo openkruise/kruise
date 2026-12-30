@@ -55,7 +55,7 @@ func New(client client.Client, selector *metav1.LabelSelector, owner metav1.Obje
 	}
 
 	ownerType := reflect.TypeOf(owner)
-	if ownerType.Kind() == reflect.Ptr {
+	if ownerType.Kind() == reflect.Pointer {
 		ownerType = ownerType.Elem()
 	}
 	return &RefManager{

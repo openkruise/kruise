@@ -49,6 +49,10 @@ func NewCloneSetTester(c clientset.Interface, kc kruiseclientset.Interface, ns s
 	}
 }
 
+func (t *CloneSetTester) ClientSet() clientset.Interface {
+	return t.c
+}
+
 func (t *CloneSetTester) NewCloneSet(name string, replicas int32, updateStrategy appsv1alpha1.CloneSetUpdateStrategy) *appsv1alpha1.CloneSet {
 	cloneSet := t.newCloneSet(name, replicas)
 	cloneSet.Spec.UpdateStrategy = updateStrategy

@@ -59,7 +59,9 @@ func (r *ReconcileSidecarTerminator) executeKillContainerAction(pod *corev1.Pod,
 			Namespace: pod.Namespace,
 			Name:      getCRRName(pod),
 			OwnerReferences: []metav1.OwnerReference{
-				*metav1.NewControllerRef(pod, pod.GroupVersionKind()),
+				// Use the explicit GVK: clients strip TypeMeta on decode, so
+				// pod.GroupVersionKind() would be empty here.
+				*metav1.NewControllerRef(pod, corev1.SchemeGroupVersion.WithKind("Pod")),
 			},
 		},
 		Spec: appsv1beta1.ContainerRecreateRequestSpec{

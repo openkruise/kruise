@@ -29,7 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientset "k8s.io/client-go/kubernetes"
-	imageutils "k8s.io/kubernetes/test/utils/image"
 	"k8s.io/utils/ptr"
 
 	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
@@ -103,7 +102,7 @@ func (s *PodUnavailableBudgetTester) NewBaseDeployment(namespace string) *apps.D
 					Containers: []corev1.Container{
 						{
 							Name:            "main",
-							Image:           imageutils.GetE2EImage(imageutils.Httpd),
+							Image:           common.HttpdConfig.GetE2EImage(),
 							ImagePullPolicy: corev1.PullIfNotPresent,
 						},
 					},
@@ -155,7 +154,7 @@ func (s *PodUnavailableBudgetTester) NewBaseCloneSet(namespace string) *appsv1al
 					Containers: []corev1.Container{
 						{
 							Name:            "main",
-							Image:           imageutils.GetE2EImage(imageutils.Httpd),
+							Image:           common.HttpdConfig.GetE2EImage(),
 							ImagePullPolicy: corev1.PullIfNotPresent,
 						},
 					},

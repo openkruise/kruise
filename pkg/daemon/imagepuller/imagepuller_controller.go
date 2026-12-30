@@ -128,7 +128,7 @@ func newNodeImageInformer(client kruiseclient.Interface, nodeName string) cache.
 	}
 
 	return cache.NewSharedIndexInformer(
-		&cache.ListWatch{
+		cache.ToListWatcherWithWatchListSemantics(&cache.ListWatch{
 			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
 				tweakListOptionsFunc(&options)
 				return client.AppsV1beta1().NodeImages().List(context.TODO(), options)
@@ -137,7 +137,7 @@ func newNodeImageInformer(client kruiseclient.Interface, nodeName string) cache.
 				tweakListOptionsFunc(&options)
 				return client.AppsV1beta1().NodeImages().Watch(context.TODO(), options)
 			},
-		},
+		}, client),
 		&appsv1beta1.NodeImage{},
 		0, // do not resync
 		cache.Indexers{},

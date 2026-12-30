@@ -36,6 +36,7 @@ import (
 	apivalidation "k8s.io/kubernetes/pkg/apis/core/validation"
 	"k8s.io/utils/pointer"
 
+	"github.com/openkruise/kruise/apis/apps/defaults"
 	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 	udctrl "github.com/openkruise/kruise/pkg/controller/uniteddeployment"
 	webhookutil "github.com/openkruise/kruise/pkg/webhook/util"
@@ -106,7 +107,7 @@ func validateUnitedDeploymentSpecV1beta1(spec *appsv1beta1.UnitedDeploymentSpec,
 					coreTolerations = append(coreTolerations, *coreToleration)
 				}
 			}
-			allErrs = append(allErrs, apivalidation.ValidateTolerations(coreTolerations, fldPath.Child("topology", "subsets").Index(i).Child("tolerations"))...)
+			allErrs = append(allErrs, apivalidation.ValidateTolerations(coreTolerations, fldPath.Child("topology", "subsets").Index(i).Child("tolerations"), webhookutil.DefaultPodValidationOptions())...)
 		}
 
 		if subset.Replicas != nil && spec.Topology.ScheduleStrategy.IsAdaptive() {
@@ -343,7 +344,7 @@ func validateSubsetTemplateV1beta1(template *appsv1beta1.SubsetTemplate, selecto
 			allErrs = append(allErrs, field.Invalid(fldPath.Root(), podTemplate, fmt.Sprintf("Convert_v1_PodTemplateSpec_To_core_PodTemplateSpec failed: %v", err)))
 			return allErrs
 		}
-		allErrs = append(allErrs, appsvalidation.ValidatePodTemplateSpecForStatefulSet(coreTemplate, selector, fldPath.Child("advancedStatefulSetTemplate", "spec", "template"), webhookutil.DefaultPodValidationOptions)...)
+		allErrs = append(allErrs, appsvalidation.ValidatePodTemplateSpecForStatefulSet(coreTemplate, selector, fldPath.Child("advancedStatefulSetTemplate", "spec", "template"), webhookutil.DefaultPodValidationOptions(), appsvalidation.StatefulSetValidationOptions{})...)
 	} else if template.DeploymentTemplate != nil {
 		labels := labels.Set(template.DeploymentTemplate.Labels)
 		if !selector.Matches(labels) {
@@ -356,7 +357,7 @@ func validateSubsetTemplateV1beta1(template *appsv1beta1.SubsetTemplate, selecto
 			allErrs = append(allErrs, field.Invalid(fldPath.Root(), podTemplate, fmt.Sprintf("Convert_v1_PodTemplateSpec_To_core_PodTemplateSpec failed: %v", err)))
 			return allErrs
 		}
-		allErrs = append(allErrs, appsvalidation.ValidatePodTemplateSpecForReplicaSet(coreTemplate, selector, 0, fldPath.Child("deploymentTemplate", "spec", "template"), webhookutil.DefaultPodValidationOptions)...)
+		allErrs = append(allErrs, appsvalidation.ValidatePodTemplateSpecForReplicaSet(coreTemplate, selector, 0, fldPath.Child("deploymentTemplate", "spec", "template"), webhookutil.DefaultPodValidationOptions())...)
 	}
 
 	return allErrs
@@ -377,7 +378,7 @@ func validateStatefulSetV1beta1(statefulSet *appsv1beta1.StatefulSetTemplateSpec
 	if internalSpec == nil {
 		return allErrs
 	}
-	allErrs = append(allErrs, appsvalidation.ValidateStatefulSetSpec(internalSpec, fldPath.Child("spec"), webhookutil.DefaultPodValidationOptions)...)
+	allErrs = append(allErrs, appsvalidation.ValidateStatefulSetSpec(internalSpec, fldPath.Child("spec"), webhookutil.DefaultPodValidationOptions(), appsvalidation.StatefulSetValidationOptions{})...)
 	return allErrs
 }
 
@@ -414,7 +415,16 @@ func validateStatefulSetUpdateV1beta1(statefulSet, oldStatefulSet *appsv1beta1.S
 		return allErrs
 	}
 
-	allErrs = append(allErrs, appsvalidation.ValidateStatefulSetSpec(internalSpec, fldPath.Child("spec"), webhookutil.DefaultPodValidationOptions)...)
+	setOpts := appsvalidation.StatefulSetValidationOptions{
+		AllowInvalidServiceName:          true, // serviceName is immutable, tolerate existing invalid names on update
+		SkipValidateVolumeClaimTemplates: true, // volumeClaimTemplates are immutable, tolerate previously persisted invalid values on update
+	}
+	// Mirror upstream ValidateStatefulSetUpdate: tolerate pod templates that
+	// were persisted before stricter validation was introduced.
+	if len(appsvalidation.ValidateStatefulSetSpec(oldInternalSpec, nil, webhookutil.DefaultPodValidationOptions(), setOpts)) > 0 {
+		setOpts.SkipValidatePodTemplateSpec = true
+	}
+	allErrs = append(allErrs, appsvalidation.ValidateStatefulSetSpec(internalSpec, fldPath.Child("spec"), webhookutil.DefaultPodValidationOptions(), setOpts)...)
 
 	newStatefulSetClone := internalSpec.DeepCopy()
 	newStatefulSetClone.Replicas = oldInternalSpec.Replicas
@@ -436,6 +446,10 @@ func validateStatefulSetUpdateV1beta1(statefulSet, oldStatefulSet *appsv1beta1.S
 
 func convertStatefulSetSpecForUnitedDeploymentTemplate(spec *appsv1.StatefulSetSpec, selector *metav1.LabelSelector, fldPath *field.Path) (*kubeapps.StatefulSetSpec, field.ErrorList) {
 	normalizedSpec := spec.DeepCopy()
+	// Upstream kube-apiserver defaults the pod template before validation, so
+	// apply the same defaults here to avoid rejecting templates that are valid
+	// once defaulted (e.g. unset terminationGracePeriodSeconds).
+	defaults.SetDefaultPodSpec(&normalizedSpec.Template.Spec)
 	normalizedSpec.Selector = selector.DeepCopy()
 	normalizedSpec.Replicas = pointer.Int32(1)
 	if normalizedSpec.PodManagementPolicy == "" {

@@ -920,7 +920,7 @@ func cleanVCTHashInRevisions(g *gomega.GomegaWithT, instance *appsv1beta1.CloneS
 	g.Expect(err).NotTo(gomega.HaveOccurred())
 
 	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		revisions, err := controllerHistory.ListControllerRevisions(instance, selector)
+		revisions, err := controllerHistory.ListControllerRevisions(instance, appsv1beta1.SchemeGroupVersion.WithKind("CloneSet"), selector)
 		g.Expect(err).NotTo(gomega.HaveOccurred())
 		history.SortControllerRevisions(revisions)
 		maxRevision := clonesetutils.NextRevision(revisions)
@@ -934,7 +934,7 @@ func cleanVCTHashInRevisions(g *gomega.GomegaWithT, instance *appsv1beta1.CloneS
 			g.Expect("").Should(gomega.Equal(revision.Annotations[volumeclaimtemplate.HashAnnotation]))
 		}
 
-		revisions, err = controllerHistory.ListControllerRevisions(instance, selector)
+		revisions, err = controllerHistory.ListControllerRevisions(instance, appsv1beta1.SchemeGroupVersion.WithKind("CloneSet"), selector)
 		g.Expect(err).NotTo(gomega.HaveOccurred())
 		history.SortControllerRevisions(revisions)
 		for _, revision := range revisions {
