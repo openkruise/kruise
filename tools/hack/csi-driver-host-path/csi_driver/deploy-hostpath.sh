@@ -188,7 +188,7 @@ for component in CSI_PROVISIONER CSI_ATTACHER CSI_SNAPSHOTTER CSI_RESIZER CSI_EX
     # since we are deploying rbas directly with the url, the kustomize plugin only works with the local files
     # we need to add the files locally in temp folder and using kustomize adding labels it will be applied
     if [[ "${current}" =~ ^http:// ]] || [[ "${current}" =~ ^https:// ]]; then
-      run curl "${current}" --output "${TEMP_DIR}"/rbac.yaml --silent --location
+      run curl "${current}" --output "${TEMP_DIR}"/rbac.yaml --silent --show-error --location --fail --retry 5 --retry-all-errors
     else
         # Even for local files we need to copy because kustomize only supports files inside
         # the root of a kustomization.
