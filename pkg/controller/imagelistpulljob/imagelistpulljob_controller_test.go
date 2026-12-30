@@ -77,7 +77,16 @@ func TestCalculateStatusIgnoresRemovedImage(t *testing.T) {
 func TestCalculateStatusSortsFailedImages(t *testing.T) {
 	now := metav1.Now()
 	job := &appsv1beta1.ImageListPullJob{}
-	job.Spec.Images = []string{"nginx", "httpd", "busybox"}
+	job.Spec.Images = []string{
+		"nginx",
+		"quay.io/prometheus/node-exporter:v1.8.0",
+		"httpd",
+		"alpine:3.20",
+		"busybox",
+		"registry.k8s.io/pause:3.9",
+		"redis:7.2",
+		"docker.io/library/mysql:8.0",
+	}
 	job.Spec.CompletionPolicy.Type = appsv1beta1.Never
 	children := make(map[string]*appsv1beta1.ImagePullJob)
 	for _, image := range job.Spec.Images {
@@ -93,7 +102,16 @@ func TestCalculateStatusSortsFailedImages(t *testing.T) {
 	for _, f := range status.FailedImageStatuses {
 		failed = append(failed, f.Name)
 	}
-	assert.Equal(t, []string{"busybox", "httpd", "nginx"}, failed)
+	assert.Equal(t, []string{
+		"alpine:3.20",
+		"busybox",
+		"docker.io/library/mysql:8.0",
+		"httpd",
+		"nginx",
+		"quay.io/prometheus/node-exporter:v1.8.0",
+		"redis:7.2",
+		"registry.k8s.io/pause:3.9",
+	}, failed)
 }
 
 func TestReconcile(t *testing.T) {
