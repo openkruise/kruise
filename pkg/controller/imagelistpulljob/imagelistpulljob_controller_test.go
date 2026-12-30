@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -114,12 +115,52 @@ func TestCalculateStatusSortsFailedImages(t *testing.T) {
 	}, failed)
 }
 
+func TestReconcileIgnoresReplacedImagePullJob(t *testing.T) {
+	ctx := context.Background()
+	now := metav1.Now()
+	job := &appsv1beta1.ImageListPullJob{
+		ObjectMeta: metav1.ObjectMeta{Name: "prewarm", Namespace: "default", UID: "list-1"},
+	}
+	job.Spec.Images = []string{"busybox:1.35"}
+	job.Spec.Selector = &appsv1beta1.ImagePullJobNodeSelector{Names: []string{"node-b"}}
+	job.Spec.CompletionPolicy.Type = appsv1beta1.Always
+
+	r := createReconcileJob(testscheme, job)
+	old := r.newImagePullJobs(job, job.Spec.Images, "old-hash")[0]
+	old.Name = "prewarm-old"
+	old.Spec.Selector = &appsv1beta1.ImagePullJobNodeSelector{Names: []string{"node-a"}}
+	old.Spec.CompletionPolicy.Type = appsv1beta1.Never
+	old.Status = appsv1beta1.ImagePullJobStatus{StartTime: &now, Desired: 1, Succeeded: 1}
+	require.NoError(t, r.Create(ctx, old))
+
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(job)}
+	defer scaleExpectations.DeleteExpectations(req.String())
+	_, err := r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	children := &appsv1beta1.ImagePullJobList{}
+	require.NoError(t, r.List(ctx, children))
+	require.Len(t, children.Items, 1)
+	assert.Equal(t, job.Spec.Images[0], children.Items[0].Spec.Image)
+	assert.Equal(t, job.Spec.Selector, children.Items[0].Spec.Selector)
+	assert.Nil(t, children.Items[0].Status.StartTime)
+
+	require.NoError(t, r.Get(ctx, req.NamespacedName, job))
+	assert.Equal(t, int32(1), job.Status.Desired)
+	assert.Zero(t, job.Status.Completed)
+	assert.Zero(t, job.Status.Succeeded)
+	assert.Nil(t, job.Status.CompletionTime)
+}
+
 func TestReconcile(t *testing.T) {
 	now := metav1.Now()
 	instance := &appsv1beta1.ImageListPullJob{
 		ObjectMeta: metav1.ObjectMeta{Name: "foo", Namespace: "default", UID: types.UID(jobUID)},
 		Spec: appsv1beta1.ImageListPullJobSpec{
 			Images: images,
+			ImagePullJobTemplate: appsv1beta1.ImagePullJobTemplate{
+				CompletionPolicy: appsv1beta1.CompletionPolicy{Type: appsv1beta1.Always},
+			},
 		},
 	}
 	cases := []struct {
