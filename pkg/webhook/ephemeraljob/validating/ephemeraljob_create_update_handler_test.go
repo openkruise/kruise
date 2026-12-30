@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -164,6 +166,52 @@ func TestEphemeralJobCreateUpdateHandler_Handle(t *testing.T) {
 				t.Errorf("Handle() = %v, want %v", got.Result.Code == http.StatusOK, tt.wantOK)
 			} else if !got.Allowed {
 				t.Log(got.Result.Message)
+			}
+		})
+	}
+}
+
+func TestValidateFieldPath(t *testing.T) {
+	container := func(name, image string) corev1.EphemeralContainer {
+		return corev1.EphemeralContainer{
+			EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+				Name:                     name,
+				Image:                    image,
+				ImagePullPolicy:          corev1.PullIfNotPresent,
+				TerminationMessagePolicy: corev1.TerminationMessageReadFile,
+			},
+		}
+	}
+
+	tests := []struct {
+		name       string
+		containers []corev1.EphemeralContainer
+		wantErrs   []string
+	}{
+		{
+			name:       "missing image",
+			containers: []corev1.EphemeralContainer{container("debugger", "")},
+			wantErrs:   []string{"spec.template.ephemeralContainers[0].image: Required value"},
+		},
+		{
+			name:       "duplicate name",
+			containers: []corev1.EphemeralContainer{container("debugger", "busybox"), container("debugger", "busybox")},
+			wantErrs:   []string{`spec.template.ephemeralContainers[1].name: Duplicate value: "debugger"`},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			obj := &alpha1.EphemeralJob{}
+			obj.Spec.Template.EphemeralContainers = tt.containers
+			err := validate(obj)
+			if err == nil {
+				t.Fatalf("validate() returned no error, want %v", tt.wantErrs)
+			}
+			for _, want := range tt.wantErrs {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("validate() error = %q, want it to contain %q", err.Error(), want)
+				}
 			}
 		})
 	}
