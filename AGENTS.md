@@ -173,7 +173,7 @@ When adding a new API type or controller:
 - After modifying `api/`, run `make generate manifests`
 - Don't delete comments unless outdated
 - New `.go` files need Apache 2.0 license header from `hack/boilerplate.go.txt`
-- Use `Expectations` (`pkg/utils/expectations/`) for slow informer cache issues
+- Use `Expectations` (`pkg/util/expectations/`) for slow informer cache issues
 - New APIs/architectural changes need proposal in `docs/proposals/`
 - Ask user when unsure about business logic
 - Always edit the files on your own, never use automation tools or scripts
