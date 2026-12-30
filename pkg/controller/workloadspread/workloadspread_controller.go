@@ -194,6 +194,8 @@ type ReconcileWorkloadSpread struct {
 	scheme           *runtime.Scheme
 	recorder         record.EventRecorder
 	controllerFinder *controllerfinder.ControllerFinder
+	// releaseTimes records when terminating Pods release the resources of each subset
+	releaseTimes releaseTimeStore
 }
 
 // +kubebuilder:rbac:groups=apps.kruise.io,resources=workloadspreads,verbs=get;list;watch;update;patch
@@ -223,6 +225,7 @@ func (r *ReconcileWorkloadSpread) Reconcile(_ context.Context, req reconcile.Req
 		}); cacheErr != nil {
 			klog.ErrorS(cacheErr, "Failed to delete workloadSpread cache after deletion", "workloadSpread", req)
 		}
+		r.releaseTimes.delete(req.String())
 		return reconcile.Result{}, nil
 	} else if err != nil {
 		// Error reading the object - requeue the request.
@@ -626,13 +629,20 @@ func (r *ReconcileWorkloadSpread) calculateWorkloadSpreadStatus(ws *appsv1beta1.
 	// status.ObservedWorkloadReplicas = workloadReplicas
 	status.VersionedSubsetStatuses = make(map[string][]appsv1beta1.WorkloadSpreadSubsetStatus, len(versionedPodMap))
 
+	// The release times must come from all Pods of the subset, because the terminating Pods usually belong to another
+	// version than the unschedulable ones.
+	var releaseTimes map[string]time.Time
+	if utilfeature.DefaultFeatureGate.Enabled(features.WorkloadSpreadWaitTerminatingPods) {
+		releaseTimes = r.releaseTimes.update(getWorkloadSpreadKey(ws), subsetPodMap, time.Now())
+	}
+
 	// overall subset statuses
 	var scheduleFailedPodMap map[string][]*corev1.Pod
-	status.SubsetStatuses, scheduleFailedPodMap = r.calculateWorkloadSpreadSubsetStatuses(ws, ws.Status.SubsetStatuses, subsetPodMap, workloadReplicas)
+	status.SubsetStatuses, scheduleFailedPodMap = r.calculateWorkloadSpreadSubsetStatuses(ws, ws.Status.SubsetStatuses, subsetPodMap, releaseTimes, workloadReplicas)
 
 	// versioned subset statuses calculated by observed pods
 	for version, podMap := range versionedPodMap {
-		status.VersionedSubsetStatuses[version], _ = r.calculateWorkloadSpreadSubsetStatuses(ws, ws.Status.VersionedSubsetStatuses[version], podMap, workloadReplicas)
+		status.VersionedSubsetStatuses[version], _ = r.calculateWorkloadSpreadSubsetStatuses(ws, ws.Status.VersionedSubsetStatuses[version], podMap, releaseTimes, workloadReplicas)
 	}
 
 	// Consider this case:
@@ -642,7 +652,7 @@ func (r *ReconcileWorkloadSpread) calculateWorkloadSpreadStatus(ws *appsv1beta1.
 		if _, exist := versionedPodMap[version]; exist {
 			continue
 		}
-		versionSubsetStatues, _ := r.calculateWorkloadSpreadSubsetStatuses(ws, ws.Status.VersionedSubsetStatuses[version], nil, workloadReplicas)
+		versionSubsetStatues, _ := r.calculateWorkloadSpreadSubsetStatuses(ws, ws.Status.VersionedSubsetStatuses[version], nil, releaseTimes, workloadReplicas)
 		if !isEmptySubsetStatuses(versionSubsetStatues) {
 			status.VersionedSubsetStatuses[version] = versionSubsetStatues
 		}
@@ -662,7 +672,7 @@ func isEmptySubsetStatuses(statues []appsv1beta1.WorkloadSpreadSubsetStatus) boo
 }
 
 func (r *ReconcileWorkloadSpread) calculateWorkloadSpreadSubsetStatuses(ws *appsv1beta1.WorkloadSpread,
-	oldSubsetStatuses []appsv1beta1.WorkloadSpreadSubsetStatus, podMap map[string][]*corev1.Pod, workloadReplicas int32,
+	oldSubsetStatuses []appsv1beta1.WorkloadSpreadSubsetStatus, podMap map[string][]*corev1.Pod, releaseTimes map[string]time.Time, workloadReplicas int32,
 ) ([]appsv1beta1.WorkloadSpreadSubsetStatus, map[string][]*corev1.Pod) {
 	subsetStatuses := make([]appsv1beta1.WorkloadSpreadSubsetStatus, len(ws.Spec.Subsets))
 	scheduleFailedPodMap := make(map[string][]*corev1.Pod)
@@ -695,7 +705,7 @@ func (r *ReconcileWorkloadSpread) calculateWorkloadSpreadSubsetStatuses(ws *apps
 		// don't reschedule the last subset.
 		if rescheduleCriticalSeconds > 0 {
 			if i != len(ws.Spec.Subsets)-1 {
-				pods := r.rescheduleSubset(ws, podMap[subset.Name], subsetStatus, oldSubsetStatusMap[subset.Name])
+				pods := r.rescheduleSubset(ws, podMap[subset.Name], releaseTimes[subset.Name], subsetStatus, oldSubsetStatusMap[subset.Name])
 				scheduleFailedPodMap[subset.Name] = pods
 			} else {
 				oldCondition := GetWorkloadSpreadSubsetCondition(oldSubsetStatusMap[subset.Name], appsv1beta1.SubsetSchedulable)

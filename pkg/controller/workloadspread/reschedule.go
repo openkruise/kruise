@@ -36,13 +36,14 @@ import (
 // Pod into this subset by check subset's status. The unschedulable subset' status can be kept for 5 minutes and then
 // should be recovered schedulable status to try scheduling Pods again.
 // TODO optimize the unschedulable duration of subset.
+// releaseTime is when terminating Pods release the resources of this subset, zero if it is unknown.
 // return one parameters - unschedulable Pods belongs to this subset.
 func (r *ReconcileWorkloadSpread) rescheduleSubset(ws *appsv1beta1.WorkloadSpread,
-	pods []*corev1.Pod,
+	pods []*corev1.Pod, releaseTime time.Time,
 	subsetStatus, oldSubsetStatus *appsv1beta1.WorkloadSpreadSubsetStatus) []*corev1.Pod {
 	scheduleFailedPods := make([]*corev1.Pod, 0)
 	for i := range pods {
-		if PodUnscheduledTimeout(ws, pods[i]) {
+		if PodUnscheduledTimeout(ws, pods[i], releaseTime) {
 			scheduleFailedPods = append(scheduleFailedPods, pods[i])
 		}
 	}
@@ -113,8 +114,13 @@ func (r *ReconcileWorkloadSpread) deletePodsForSubset(ws *appsv1beta1.WorkloadSp
 }
 
 // PodUnscheduledTimeout return true when Pod was scheduled failed and timeout.
-func PodUnscheduledTimeout(ws *appsv1beta1.WorkloadSpread, pod *corev1.Pod) bool {
-	timeouted, nextCheckAfter := util.GetTimeBeforePendingTimeout(pod, time.Second*time.Duration(*ws.Spec.ScheduleStrategy.Adaptive.RescheduleCriticalSeconds), time.Now())
+// The timeout is counted from the creation of the Pod, or from releaseTime if that is later.
+func PodUnscheduledTimeout(ws *appsv1beta1.WorkloadSpread, pod *corev1.Pod, releaseTime time.Time) bool {
+	timeout := time.Second * time.Duration(*ws.Spec.ScheduleStrategy.Adaptive.RescheduleCriticalSeconds)
+	if releaseTime.After(pod.CreationTimestamp.Time) {
+		timeout += releaseTime.Sub(pod.CreationTimestamp.Time)
+	}
+	timeouted, nextCheckAfter := util.GetTimeBeforePendingTimeout(pod, timeout, time.Now())
 	if nextCheckAfter > 0 {
 		durationStore.Push(getWorkloadSpreadKey(ws), nextCheckAfter)
 	}

@@ -161,6 +161,11 @@ const (
 	// node affinity, then the pods on the nodes that have undergone
 	// this reduction will not be counted in the maxUnavailable.
 	DaemonSetPruneIneligibleNodes featuregate.Feature = "DaemonSetPruneIneligibleNodes"
+
+	// WorkloadSpreadWaitTerminatingPods makes the Adaptive strategy of WorkloadSpread count rescheduleCriticalSeconds
+	// from the time when terminating Pods in the subset release their resources, instead of only from the creation of
+	// the unschedulable Pod. It avoids rescheduling Pods to the next subset while old Pods are still shutting down.
+	WorkloadSpreadWaitTerminatingPods featuregate.Feature = "WorkloadSpreadWaitTerminatingPods"
 )
 
 var defaultFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
@@ -203,7 +208,8 @@ var defaultFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
 	InPlacePodVerticalScaling:                 {Default: false, PreRelease: featuregate.Alpha},
 	DefaultHostNetworkHostPortsInPodTemplates: {Default: false, PreRelease: featuregate.Alpha},
 
-	DaemonSetPruneIneligibleNodes: {Default: false, PreRelease: featuregate.Alpha},
+	DaemonSetPruneIneligibleNodes:     {Default: false, PreRelease: featuregate.Alpha},
+	WorkloadSpreadWaitTerminatingPods: {Default: false, PreRelease: featuregate.Alpha},
 }
 
 func init() {
