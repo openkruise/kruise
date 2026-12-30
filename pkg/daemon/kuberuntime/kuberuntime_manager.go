@@ -54,7 +54,7 @@ func NewGenericRuntime(
 		runtimeService: runtimeService,
 		recorder:       recorder,
 	}
-	kubeRuntimeManager.runner = kubeletlifecycle.NewHandlerRunner(httpClient, kubeRuntimeManager, kubeRuntimeManager, recorder)
+	kubeRuntimeManager.runner = kubeletlifecycle.NewHandlerRunner(httpClient, kubeRuntimeManager, &hookPodStatusProvider{manager: kubeRuntimeManager}, recorder)
 
 	return kubeRuntimeManager
 }
@@ -71,7 +71,7 @@ type genericRuntimeManager struct {
 // GetPodStatus retrieves the status of the pod, including the
 // information of all containers in the pod that are visible in Runtime.
 func (m *genericRuntimeManager) GetPodStatus(ctx context.Context, uid types.UID, name, namespace string) (*kubeletcontainer.PodStatus, error) {
-	// TODO: get Pod IPs from sandbox container if needed
+	// Pod IPs are not included, lifecycle hooks get them from hookPodStatusProvider.
 
 	// Get statuses of all containers visible in the pod.
 	containerStatuses, err := m.getPodContainerStatuses(uid, name, namespace)

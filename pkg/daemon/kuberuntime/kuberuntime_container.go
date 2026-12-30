@@ -236,7 +236,7 @@ func (m *genericRuntimeManager) executePreStopHook(pod *v1.Pod, containerID kube
 	go func() {
 		defer close(done)
 		defer utilruntime.HandleCrash()
-		if msg, err := m.runner.Run(context.TODO(), containerID, pod, containerSpec, containerSpec.Lifecycle.PreStop); err != nil {
+		if msg, err := m.runPreStopHook(pod, containerID, containerSpec, gracePeriod); err != nil {
 			klog.ErrorS(err, "preStop hook for container failed", "name", containerSpec.Name)
 			m.recordContainerEvent(pod, containerSpec, containerID.ID, v1.EventTypeWarning, events.FailedPreStopHook, msg)
 		}

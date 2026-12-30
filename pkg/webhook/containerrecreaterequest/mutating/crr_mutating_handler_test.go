@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"testing"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -28,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -619,6 +621,72 @@ func TestInjectPodIntoContainerRecreateRequestV1beta1_VirtualKubeletLabel(t *tes
 					t.Errorf("expected CRR not to have label %s, got labels: %v",
 						util.VirtualKubeletLabelKey, crr.Labels)
 				}
+			}
+		})
+	}
+}
+
+func TestInjectPodIntoContainerRecreateRequest_PreStopPorts(t *testing.T) {
+	ports := []corev1.ContainerPort{{Name: "shutdown", ContainerPort: 8080}}
+	tests := []struct {
+		name        string
+		preStop     *corev1.LifecycleHandler
+		expectPorts bool
+	}{
+		{
+			name:        "httpGet",
+			preStop:     &corev1.LifecycleHandler{HTTPGet: &corev1.HTTPGetAction{Port: intstr.FromString("shutdown")}},
+			expectPorts: true,
+		},
+		{
+			name:        "tcpSocket",
+			preStop:     &corev1.LifecycleHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString("shutdown")}},
+			expectPorts: true,
+		},
+		{
+			name:    "exec",
+			preStop: &corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pod := newActivePod("pod-0", "default", "node-1")
+			pod.Spec.Containers[0].Ports = ports
+			pod.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{PreStop: tt.preStop}
+			var expected []corev1.ContainerPort
+			if tt.expectPorts {
+				expected = ports
+			}
+
+			alpha := &appsv1alpha1.ContainerRecreateRequest{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{}},
+				Spec: appsv1alpha1.ContainerRecreateRequestSpec{
+					PodName:    "pod-0",
+					Containers: []appsv1alpha1.ContainerRecreateRequestContainer{{Name: "app"}},
+					Strategy:   &appsv1alpha1.ContainerRecreateRequestStrategy{},
+				},
+			}
+			if err := injectPodIntoContainerRecreateRequestV1alpha1(alpha, pod, nil); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := alpha.Spec.Containers[0].Ports; !reflect.DeepEqual(got, expected) {
+				t.Errorf("v1alpha1: expected ports %v, got %v", expected, got)
+			}
+
+			beta := &appsv1beta1.ContainerRecreateRequest{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{}},
+				Spec: appsv1beta1.ContainerRecreateRequestSpec{
+					PodName:    "pod-0",
+					Containers: []appsv1beta1.ContainerRecreateRequestContainer{{Name: "app"}},
+					Strategy:   &appsv1beta1.ContainerRecreateRequestStrategy{},
+				},
+			}
+			if err := injectPodIntoContainerRecreateRequestV1beta1(beta, pod, nil); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := beta.Spec.Containers[0].Ports; !reflect.DeepEqual(got, expected) {
+				t.Errorf("v1beta1: expected ports %v, got %v", expected, got)
 			}
 		})
 	}
