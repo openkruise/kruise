@@ -400,7 +400,7 @@ func calculateSubsetsStatusForReservedAdaptiveStrategy(name string, subset *Subs
 			klog.V(5).InfoS("pod created in unschedulable subset", "pod", klog.KObj(pod), "unitedDeployment", klog.KObj(ud), "subset", name)
 			subset.Status.UnschedulableStatus.ReservedPods++
 			podsToPatch = append(podsToPatch, podToPatchReservedLabel{pod, true})
-			if requeueAfter < unschedulableDuration {
+			if unschedulableDuration < requeueAfter {
 				requeueAfter = unschedulableDuration
 			}
 		} else {
