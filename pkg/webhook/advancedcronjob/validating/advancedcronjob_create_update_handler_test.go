@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"github.com/openkruise/kruise/apis"
+	"github.com/openkruise/kruise/apis/apps/defaults"
 	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
 	appsv1beta1 "github.com/openkruise/kruise/apis/apps/v1beta1"
 )
@@ -44,7 +45,7 @@ func TestValidateCronJobSpec(t *testing.T) {
 			Containers: []v1.Container{
 				{Name: "foo", Image: "foo:latest", TerminationMessagePolicy: v1.TerminationMessageReadFile, ImagePullPolicy: v1.PullIfNotPresent},
 			},
-			RestartPolicy:                 v1.RestartPolicyAlways,
+			RestartPolicy:                 v1.RestartPolicyNever,
 			DNSPolicy:                     v1.DNSDefault,
 			TerminationGracePeriodSeconds: &[]int64{v1.DefaultTerminationGracePeriodSeconds}[0],
 		},
@@ -107,6 +108,34 @@ func TestValidateCronJobSpec(t *testing.T) {
 			t.Errorf("unexpected error for %s: %v", k, errs)
 		} else if len(errs) == 0 && v.expectErr {
 			t.Errorf("expected error for %s but got nil", k)
+		}
+	}
+}
+
+func TestJobTemplateRestartPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		policy  v1.RestartPolicy
+		wantErr bool
+	}{
+		{v1.RestartPolicyNever, false},
+		{v1.RestartPolicyOnFailure, false},
+		{v1.RestartPolicyAlways, true},
+		{"", true},
+	} {
+		job := &batchv1.JobTemplateSpec{}
+		job.Spec.Template = createValidPodTemplateSpec()
+		job.Spec.Template.Spec.RestartPolicy = tc.policy
+		obj := &appsv1beta1.AdvancedCronJob{}
+		obj.Spec.Template.JobTemplate = job
+		defaults.SetDefaultsAdvancedCronJob(obj, true)
+
+		errs := validateAdvancedCronJobSpecTemplate(&obj.Spec, field.NewPath("spec"))
+		if tc.wantErr {
+			if len(errs) != 1 || errs[0].Field != "spec.template.jobTemplate.spec.template.spec.restartPolicy" {
+				t.Errorf("restartPolicy %q: expected a restartPolicy error, got %v", tc.policy, errs)
+			}
+		} else if len(errs) != 0 {
+			t.Errorf("restartPolicy %q: unexpected errors: %v", tc.policy, errs)
 		}
 	}
 }

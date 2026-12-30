@@ -151,6 +151,10 @@ func validateAdvancedCronJobSpecTemplate(spec *appsv1beta1.AdvancedCronJobSpec, 
 	templateCount := 0
 	if spec.Template.JobTemplate != nil {
 		templateCount++
+		if policy := spec.Template.JobTemplate.Spec.Template.Spec.RestartPolicy; policy == v1.RestartPolicyAlways {
+			path := fldPath.Child("template", "jobTemplate", "spec", "template", "spec", "restartPolicy")
+			allErrs = append(allErrs, field.NotSupported(path, policy, []v1.RestartPolicy{v1.RestartPolicyNever, v1.RestartPolicyOnFailure}))
+		}
 		allErrs = append(allErrs, validateJobTemplateSpec(spec.Template.JobTemplate, fldPath)...)
 	}
 
