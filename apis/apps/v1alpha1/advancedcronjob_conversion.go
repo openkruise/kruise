@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"sigs.k8s.io/controller-runtime/pkg/conversion"
@@ -24,11 +25,15 @@ import (
 	"github.com/openkruise/kruise/apis/apps/v1beta1"
 )
 
+// imageListPullJobTemplateAnnotation keeps the v1beta1-only imageListPullJobTemplate on v1alpha1 objects,
+// so that it is not lost when they are converted back to v1beta1.
+const imageListPullJobTemplateAnnotation = "apps.kruise.io/image-list-pull-job-template"
+
 func (acj *AdvancedCronJob) ConvertTo(dst conversion.Hub) error {
 	switch t := dst.(type) {
 	case *v1beta1.AdvancedCronJob:
 		acjv1beta1 := dst.(*v1beta1.AdvancedCronJob)
-		acjv1beta1.ObjectMeta = acj.ObjectMeta
+		acjv1beta1.ObjectMeta = *acj.ObjectMeta.DeepCopy()
 
 		// spec
 		acjv1beta1.Spec = v1beta1.AdvancedCronJobSpec{
@@ -43,6 +48,15 @@ func (acj *AdvancedCronJob) ConvertTo(dst conversion.Hub) error {
 				JobTemplate:          acj.Spec.Template.JobTemplate,
 				BroadcastJobTemplate: convertBroadcastJobTemplateToV1Beta1(acj.Spec.Template.BroadcastJobTemplate),
 			},
+		}
+
+		if data, ok := acj.Annotations[imageListPullJobTemplateAnnotation]; ok {
+			template := &v1beta1.ImageListPullJobTemplateSpec{}
+			if err := json.Unmarshal([]byte(data), template); err != nil {
+				return fmt.Errorf("invalid annotation %s: %w", imageListPullJobTemplateAnnotation, err)
+			}
+			acjv1beta1.Spec.Template.ImageListPullJobTemplate = template
+			delete(acjv1beta1.Annotations, imageListPullJobTemplateAnnotation)
 		}
 
 		// status
@@ -63,10 +77,19 @@ func (acj *AdvancedCronJob) ConvertFrom(src conversion.Hub) error {
 	switch t := src.(type) {
 	case *v1beta1.AdvancedCronJob:
 		acjv1beta1 := src.(*v1beta1.AdvancedCronJob)
-		acj.ObjectMeta = acjv1beta1.ObjectMeta
+		acj.ObjectMeta = *acjv1beta1.ObjectMeta.DeepCopy()
 
-		if acjv1beta1.Spec.Template.ImageListPullJobTemplate != nil {
-			return fmt.Errorf("imageListPullJobTemplate is not supported in v1alpha1")
+		// Drop any stale value first, so that only the current template is kept.
+		delete(acj.Annotations, imageListPullJobTemplateAnnotation)
+		if template := acjv1beta1.Spec.Template.ImageListPullJobTemplate; template != nil {
+			data, err := json.Marshal(template)
+			if err != nil {
+				return err
+			}
+			if acj.Annotations == nil {
+				acj.Annotations = map[string]string{}
+			}
+			acj.Annotations[imageListPullJobTemplateAnnotation] = string(data)
 		}
 
 		// spec
