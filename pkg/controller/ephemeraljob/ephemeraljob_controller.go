@@ -28,10 +28,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 	kubecontroller "k8s.io/kubernetes/pkg/controller"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
@@ -48,7 +51,6 @@ import (
 var (
 	concurrentReconciles = 10
 	controllerKind       = appsv1alpha1.SchemeGroupVersion.WithKind("EphemeralJob")
-	defaultParallelism   = 1
 	scaleExpectations    = expectations.NewScaleExpectations()
 )
 
@@ -141,6 +143,9 @@ func (r *ReconcileEphemeralJob) Reconcile(context context.Context, request recon
 	}
 
 	if job.DeletionTimestamp != nil {
+		if !controllerutil.ContainsFinalizer(job, EphemeralContainerFinalizer) {
+			return reconcile.Result{}, nil
+		}
 		retryAfter, err := r.removeEphemeralContainers(job)
 		if err != nil {
 			return reconcile.Result{}, err
@@ -149,12 +154,11 @@ func (r *ReconcileEphemeralJob) Reconcile(context context.Context, request recon
 			return reconcile.Result{RequeueAfter: *retryAfter}, nil
 		}
 
-		job.Finalizers = deleteEphemeralContainerFinalizer(job.Finalizers, EphemeralContainerFinalizer)
+		controllerutil.RemoveFinalizer(job, EphemeralContainerFinalizer)
 		return reconcile.Result{}, r.Update(context, job)
 	}
 
-	if !hasEphemeralContainerFinalizer(job.Finalizers) {
-		job.Finalizers = append(job.Finalizers, EphemeralContainerFinalizer)
+	if controllerutil.AddFinalizer(job, EphemeralContainerFinalizer) {
 		if err := r.Update(context, job); err != nil {
 			return reconcile.Result{}, err
 		}
@@ -162,13 +166,8 @@ func (r *ReconcileEphemeralJob) Reconcile(context context.Context, request recon
 
 	// The Job has been finished
 	if job.Status.CompletionTime != nil {
-		var leftTime time.Duration
-		if job.Spec.TTLSecondsAfterFinished == nil {
-			defaultTTl := int32(1800)
-			job.Spec.TTLSecondsAfterFinished = &defaultTTl
-		}
-
-		leftTime = time.Duration(*job.Spec.TTLSecondsAfterFinished)*time.Second - time.Since(job.Status.CompletionTime.Time)
+		ttl := ptr.Deref(job.Spec.TTLSecondsAfterFinished, 1800)
+		leftTime := time.Duration(ttl)*time.Second - time.Since(job.Status.CompletionTime.Time)
 		if leftTime <= 0 {
 			klog.InfoS("Deleting EphemeralJob for ttlSecondsAfterFinished", "ephemeralJob", klog.KObj(job))
 			if err = r.Delete(context, job); err != nil {
@@ -220,15 +219,13 @@ func (r *ReconcileEphemeralJob) Reconcile(context context.Context, request recon
 	klog.InfoS("Sync calculate job status", "ephemeralJob", klog.KObj(job), "match", job.Status.Matches, "success", job.Status.Succeeded,
 		"failed", job.Status.Failed, "running", job.Status.Running, "waiting", job.Status.Waiting)
 
-	if job.Status.Phase == appsv1alpha1.EphemeralJobPause {
-		return reconcile.Result{RequeueAfter: requeueAfter}, r.updateJobStatus(job)
+	if job.Status.Phase != appsv1alpha1.EphemeralJobPause && job.Status.CompletionTime == nil {
+		if err := r.syncTargetPods(job, targetPods); err != nil {
+			return reconcile.Result{RequeueAfter: requeueAfter}, err
+		}
 	}
 
-	if err := r.syncTargetPods(job, targetPods); err != nil {
-		return reconcile.Result{RequeueAfter: requeueAfter}, err
-	}
-
-	return reconcile.Result{RequeueAfter: requeueAfter}, r.updateJobStatus(job)
+	return reconcile.Result{RequeueAfter: requeueAfter}, r.updateJobStatus(context, job)
 }
 
 func (r *ReconcileEphemeralJob) filterPods(job *appsv1alpha1.EphemeralJob) ([]*v1.Pod, error) {
@@ -311,31 +308,13 @@ func (r *ReconcileEphemeralJob) filterInjectedPods(job *appsv1alpha1.EphemeralJo
 }
 
 func (r *ReconcileEphemeralJob) syncTargetPods(job *appsv1alpha1.EphemeralJob, targetPods []*v1.Pod) error {
-	toCreatePods, _, _ := getSyncPods(job, targetPods)
+	toCreatePods := getPodsToCreate(job, targetPods)
 	if len(toCreatePods) == 0 {
 		klog.InfoS("There was no target pod to attach")
 		return nil
 	}
 
 	klog.InfoS("Ready to create ephemeral containers in pods", "podCount", len(toCreatePods))
-	parallelism := defaultParallelism
-	if job.Spec.Parallelism != nil {
-		parallelism = int(*job.Spec.Parallelism)
-	}
-
-	if len(toCreatePods) < parallelism {
-		parallelism = len(toCreatePods)
-	}
-
-	diff := parallelism - int(job.Status.Running)
-	if diff < 0 {
-		klog.InfoS("Error sync EphemeralJob for parallisem less than running pod", "ephemeralJob", klog.KObj(job),
-			"parallelism", parallelism, "runningPodCount", job.Status.Running)
-		return nil
-	}
-
-	toCreatePods = toCreatePods[:diff]
-
 	podsCreationChan := make(chan *v1.Pod, len(toCreatePods))
 	for _, p := range toCreatePods {
 		podsCreationChan <- p
@@ -345,10 +324,6 @@ func (r *ReconcileEphemeralJob) syncTargetPods(job *appsv1alpha1.EphemeralJob, t
 	key := types.NamespacedName{Namespace: job.Namespace, Name: job.Name}.String()
 	_, err := clonesetutils.DoItSlowly(len(toCreatePods), kubecontroller.SlowStartInitialBatchSize, func() error {
 		pod := <-podsCreationChan
-
-		if exists, _ := control.ContainsEphemeralContainer(pod); exists {
-			return nil
-		}
 
 		klog.InfoS("Creating ephemeral container in pod", "pod", klog.KObj(pod))
 
@@ -390,37 +365,31 @@ func (r *ReconcileEphemeralJob) calculateStatus(job *appsv1alpha1.EphemeralJob, 
 		return err
 	}
 
-	var replicas int32
-	if job.Spec.Replicas == nil {
-		replicas = job.Status.Matches
-	} else {
-		replicas = *job.Spec.Replicas
-	}
-
+	// filterPods already limits the matched pods to spec.replicas.
 	if job.Status.Matches == 0 {
 		job.Status.Phase = appsv1alpha1.EphemeralJobWaiting
 		job.Status.Conditions = addConditions(job.Status.Conditions, appsv1alpha1.EJobMatchedEmpty, "MatchEmpty", "job match no pods")
-	} else if job.Status.Succeeded == replicas && job.Status.Succeeded > 0 {
+	} else if job.Status.Succeeded == job.Status.Matches {
 		job.Status.CompletionTime = timeNow()
 		job.Status.Phase = appsv1alpha1.EphemeralJobSucceeded
 		job.Status.Conditions = addConditions(job.Status.Conditions, appsv1alpha1.EJobSucceeded, "JobSucceeded", "job success to run all tasks")
 	} else if job.Status.Running > 0 {
 		job.Status.Phase = appsv1alpha1.EphemeralJobRunning
-	} else if job.Status.Failed == replicas {
+	} else if job.Status.Succeeded+job.Status.Failed == job.Status.Matches {
 		job.Status.CompletionTime = timeNow()
 		job.Status.Phase = appsv1alpha1.EphemeralJobFailed
-		job.Status.Conditions = addConditions(job.Status.Conditions, appsv1alpha1.EJobFailed, "JobFailed", "job failed to run all tasks")
-	} else if job.Status.Waiting == replicas {
+		job.Status.Conditions = addConditions(job.Status.Conditions, appsv1alpha1.EJobFailed, "JobFailed", "one or more tasks failed")
+	} else if job.Status.Waiting == job.Status.Matches {
 		job.Status.Phase = appsv1alpha1.EphemeralJobWaiting
 	} else {
 		job.Status.Phase = appsv1alpha1.EphemeralJobUnknown
 	}
 
-	if job.Spec.Paused {
+	if job.Spec.Paused && job.Status.CompletionTime == nil {
 		job.Status.Phase = appsv1alpha1.EphemeralJobPause
 	}
 
-	if job.Status.Failed > 0 {
+	if job.Status.Failed > 0 && job.Status.CompletionTime == nil {
 		job.Status.Conditions = addConditions(job.Status.Conditions,
 			appsv1alpha1.EJobFailed, "CreateFailed",
 			fmt.Sprintf("EphemeralJob %s/%s failed to create ephemeral container", job.Namespace, job.Name))
@@ -442,9 +411,25 @@ func (r *ReconcileEphemeralJob) calculateStatus(job *appsv1alpha1.EphemeralJob, 
 	return nil
 }
 
-func (r *ReconcileEphemeralJob) updateJobStatus(job *appsv1alpha1.EphemeralJob) error {
+func (r *ReconcileEphemeralJob) updateJobStatus(ctx context.Context, job *appsv1alpha1.EphemeralJob) error {
 	klog.V(5).InfoS("Updating job status", "ephemeralJob", klog.KObj(job), "status", job.Status)
-	return r.Status().Update(context.TODO(), job)
+	current := job.DeepCopy()
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		err := r.Status().Update(ctx, current)
+		if !errors.IsConflict(err) {
+			return err
+		}
+		current = &appsv1alpha1.EphemeralJob{}
+		if getErr := r.Get(ctx, client.ObjectKeyFromObject(job), current); getErr != nil {
+			return getErr
+		}
+		// These changes enqueue a new reconcile. Never apply stale results to a new spec or job.
+		if current.UID != job.UID || current.Generation != job.Generation || current.DeletionTimestamp != nil || current.Status.CompletionTime != nil {
+			return nil
+		}
+		current.Status = job.Status
+		return err
+	})
 }
 
 func (r *ReconcileEphemeralJob) removeEphemeralContainers(job *appsv1alpha1.EphemeralJob) (*time.Duration, error) {
