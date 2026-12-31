@@ -117,7 +117,6 @@ var (
 		{Kind: controllerKindJob.Kind, Groups: []string{controllerKindJob.Group}},
 		{Kind: controllerKindSts.Kind, Groups: []string{controllerKindSts.Group, controllerKruiseKindAlphaSts.Group, controllerKruiseKindBetaSts.Group}},
 	}
-	workloadsInWhiteListInitialized = false
 )
 
 type Handler struct {
@@ -174,8 +173,8 @@ func VerifyGroupKind(ref interface{}, expectedKind string, expectedGroups []stri
 	return false, nil
 }
 
-// matchReference return true if Pod has ownerReference matched workloads.
-func matchReference(ref *metav1.OwnerReference) (bool, error) {
+// matchReference return true if Pod has ownerReference matched workloads, including the custom workloads in whitelist.
+func (h *Handler) matchReference(ref *metav1.OwnerReference) (bool, error) {
 	if ref == nil {
 		return false, nil
 	}
@@ -186,6 +185,24 @@ func matchReference(ref *metav1.OwnerReference) (bool, error) {
 		}
 		if matched {
 			return true, nil
+		}
+	}
+
+	// read the whitelist every time, because it can be changed while kruise-manager is running
+	whiteList, err := configuration.GetWSWatchCustomWorkloadWhiteList(h.Client)
+	if err != nil {
+		klog.ErrorS(err, "Failed to get workloadSpread custom workload white list from kruise config map")
+		return false, err
+	}
+	for _, wl := range whiteList.Workloads {
+		for _, gvk := range append([]schema.GroupVersionKind{wl.GroupVersionKind}, wl.SubResources...) {
+			matched, err := VerifyGroupKind(ref, gvk.Kind, []string{gvk.Group})
+			if err != nil {
+				return false, err
+			}
+			if matched {
+				return true, nil
+			}
 		}
 	}
 	return false, nil
@@ -209,8 +226,7 @@ func (h *Handler) HandlePodCreation(pod *corev1.Pod) (skip bool, err error) {
 		return true, nil
 	}
 
-	initializeWorkloadsInWhiteList(h.Client)
-	matched, err := matchReference(ref)
+	matched, err := h.matchReference(ref)
 	if err != nil || !matched {
 		return true, nil
 	}
@@ -734,7 +750,7 @@ func (h *Handler) isReferenceEqual(target *appsv1beta1.TargetReference, owner *m
 		return true, nil
 	}
 
-	if match, err := matchReference(owner); err != nil || !match {
+	if match, err := h.matchReference(owner); err != nil || !match {
 		return false, err
 	}
 
@@ -789,30 +805,6 @@ func (h *Handler) getObjectOf(owner *metav1.OwnerReference, namespace string) (c
 		return nil, err
 	}
 	return object, nil
-}
-
-func initializeWorkloadsInWhiteList(c client.Client) {
-	if workloadsInWhiteListInitialized {
-		return
-	}
-	whiteList, err := configuration.GetWSWatchCustomWorkloadWhiteList(c)
-	if err != nil {
-		return
-	}
-	for _, wl := range whiteList.Workloads {
-		workloads = append(workloads, workload{
-			Groups: []string{wl.Group},
-			Kind:   wl.Kind,
-		})
-		for _, subWl := range wl.SubResources {
-			workloads = append(workloads, workload{
-				Groups: []string{subWl.Group},
-				Kind:   subWl.Kind,
-			})
-		}
-	}
-	klog.InfoS("initialized workload list", "workloads", workloads)
-	workloadsInWhiteListInitialized = true
 }
 
 func (h *Handler) initializedSubsetStatuses(ws *appsv1beta1.WorkloadSpread) ([]appsv1beta1.WorkloadSpreadSubsetStatus, error) {

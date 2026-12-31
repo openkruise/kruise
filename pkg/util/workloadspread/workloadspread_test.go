@@ -1737,14 +1737,65 @@ func TestIsReferenceEqual2(t *testing.T) {
 			pod := objects[len(objects)-1]
 			cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithObjects(kruiseConfig).Build()
 			handler := &Handler{Client: cli}
-			workloadsInWhiteListInitialized = false
-			initializeWorkloadsInWhiteList(cli)
 			result, _ := handler.isReferenceEqual(&ref, metav1.GetControllerOf(pod), pod.GetNamespace())
 			if result != cs.Expect {
 				t.Fatalf("got unexpected result")
 			}
 		})
 	}
+}
+
+func TestHandlePodCreationWithWhiteListChanged(t *testing.T) {
+	ws := workloadSpreadDemo.DeepCopy()
+	ws.Spec.TargetReference = &appsv1beta1.TargetReference{
+		APIVersion: "mock.kruise.io/v1",
+		Kind:       "GameServerSet",
+		Name:       "test-gss",
+	}
+	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ws).
+		WithStatusSubresource(&appsv1beta1.WorkloadSpread{}).Build()
+	defer func() { _ = util.GlobalCache.Delete(ws) }()
+
+	checkPodCreation := func(podName string, expectMatched bool) {
+		t.Helper()
+		pod := podDemo.DeepCopy()
+		pod.Name = podName
+		pod.OwnerReferences[0].APIVersion = "mock.kruise.io/v1"
+		pod.OwnerReferences[0].Kind = "GameServerSet"
+		pod.OwnerReferences[0].Name = "test-gss"
+		skip, err := NewWorkloadSpreadHandler(cli).HandlePodCreation(pod)
+		if err != nil {
+			t.Fatalf("failed to handle creation of pod %s: %v", podName, err)
+		}
+		_, injected := pod.Annotations[MatchedWorkloadSpreadSubsetAnnotations]
+		if skip == expectMatched || injected != expectMatched {
+			t.Fatalf("pod %s: expect matched %v, but got skip %v, injected %v", podName, expectMatched, skip, injected)
+		}
+	}
+
+	// the whitelist is not configured yet
+	checkPodCreation("pod-0", false)
+
+	kruiseConfig := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: webhookutil.GetNamespace(),
+			Name:      configuration.KruiseConfigurationName,
+		},
+		Data: map[string]string{
+			configuration.WSWatchCustomWorkloadWhiteList: `{"workloads":[{"Group":"mock.kruise.io","Version":"v1","Kind":"GameServerSet"}]}`,
+		},
+	}
+	if err := cli.Create(context.TODO(), kruiseConfig); err != nil {
+		t.Fatalf("failed to create kruise configuration: %v", err)
+	}
+	checkPodCreation("pod-1", true)
+
+	// an invalid whitelist must not block the creation of pods
+	kruiseConfig.Data[configuration.WSWatchCustomWorkloadWhiteList] = `{"invalid`
+	if err := cli.Update(context.TODO(), kruiseConfig); err != nil {
+		t.Fatalf("failed to update kruise configuration: %v", err)
+	}
+	checkPodCreation("pod-2", false)
 }
 
 func TestPatchMetadata(t *testing.T) {
@@ -1853,7 +1904,7 @@ func TestFilterReference(t *testing.T) {
 
 	refs := []*metav1.OwnerReference{csRef, rsRef}
 	for _, ref := range refs {
-		if matched, _ := matchReference(ref); !matched {
+		if matched, _ := NewWorkloadSpreadHandler(nil).matchReference(ref); !matched {
 			t.Fatalf("error")
 		}
 	}
