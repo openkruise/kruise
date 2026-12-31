@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -35,6 +36,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	appsv1alpha1 "github.com/openkruise/kruise/apis/apps/v1alpha1"
@@ -745,4 +747,252 @@ func TestAutoGeneratePersistentPodState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAutoGeneratePersistentPodStateOwnershipRaces(t *testing.T) {
+	nativeStsUID := types.UID("5f0ce1a5-7a43-4b0a-9d3c-1b8c3f5e6a01")
+	nativeSts := func(annotations map[string]string) *appsv1.StatefulSet {
+		return &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace:   "ns-test",
+				Name:        "test-sts",
+				UID:         nativeStsUID,
+				Annotations: annotations,
+			},
+			Spec: appsv1.StatefulSetSpec{
+				Replicas: ptr.To[int32](0),
+			},
+		}
+	}
+	nativeStsOwner := metav1.OwnerReference{
+		APIVersion: KindSts.GroupVersion().String(),
+		Kind:       KindSts.Kind,
+		Name:       "test-sts",
+		UID:        nativeStsUID,
+		Controller: ptr.To(true),
+	}
+	kruiseStsOwner := metav1.OwnerReference{
+		APIVersion: KruiseKindSts.GroupVersion().String(),
+		Kind:       KruiseKindSts.Kind,
+		Name:       kruiseStsDemo.Name,
+		UID:        kruiseStsDemo.UID,
+		Controller: ptr.To(true),
+	}
+	nativeStsRef := appsv1beta1.TargetReference{
+		APIVersion: KindSts.GroupVersion().String(),
+		Kind:       KindSts.Kind,
+		Name:       "test-sts",
+	}
+	kruiseStsRef := appsv1beta1.TargetReference{
+		APIVersion: KruiseKindSts.GroupVersion().String(),
+		Kind:       KruiseKindSts.Kind,
+		Name:       kruiseStsDemo.Name,
+	}
+	newPps := func(uid types.UID, owner metav1.OwnerReference, targetRef appsv1beta1.TargetReference, keys ...string) *appsv1beta1.PersistentPodState {
+		return &appsv1beta1.PersistentPodState{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace:       "ns-test",
+				Name:            "test-sts",
+				UID:             uid,
+				OwnerReferences: []metav1.OwnerReference{owner},
+			},
+			Spec: appsv1beta1.PersistentPodStateSpec{
+				TargetReference: targetRef,
+				RequiredPersistentTopology: &appsv1beta1.NodeTopologyTerm{
+					Keys: keys,
+				},
+			},
+		}
+	}
+	ppsGR := schema.GroupResource{Group: appsv1beta1.GroupVersion.Group, Resource: "persistentpodstates"}
+	req := reconcile.Request{
+		NamespacedName: types.NamespacedName{
+			Namespace: "ns-test",
+			Name:      fmt.Sprintf("%s%s#%s#%s", AutoGeneratePersistentPodStatePrefix, KindSts.GroupVersion().String(), KindSts.Kind, "test-sts"),
+		},
+	}
+
+	t.Run("update replaced between initial get and retry get", func(t *testing.T) {
+		sts := nativeSts(map[string]string{
+			appsv1alpha1.AnnotationAutoGeneratePersistentPodState: "true",
+			appsv1alpha1.AnnotationRequiredPersistentTopology:     podStateZoneTopologyLabel,
+		})
+		original := newPps("pps-uid-old", nativeStsOwner, nativeStsRef, podStateNodeTopologyLabel)
+		replacement := newPps("pps-uid-new", kruiseStsOwner, kruiseStsRef, podStateNodeTopologyLabel)
+
+		var ppsGetCount int
+		var updateCalled bool
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(sts, kruiseStsDemo.DeepCopy(), original).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*appsv1beta1.PersistentPodState); ok {
+						ppsGetCount++
+						if ppsGetCount == 2 {
+							if err := c.Delete(ctx, original); err != nil {
+								return err
+							}
+							if err := c.Create(ctx, replacement.DeepCopy()); err != nil {
+								return err
+							}
+						}
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if _, ok := obj.(*appsv1beta1.PersistentPodState); ok {
+						updateCalled = true
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+			}).
+			Build()
+
+		reconciler := ReconcilePersistentPodState{
+			Client: fakeClient,
+			finder: &controllerfinder.ControllerFinder{Client: fakeClient},
+		}
+		if _, err := reconciler.Reconcile(context.TODO(), req); err != nil {
+			t.Fatalf("reconcile failed, err: %v", err)
+		}
+		if updateCalled {
+			t.Fatalf("expected Update not to be called after ownership changed")
+		}
+
+		latest := &appsv1beta1.PersistentPodState{}
+		if err := fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: "ns-test", Name: "test-sts"}, latest); err != nil {
+			t.Fatalf("get PersistentPodState failed, err: %v", err)
+		}
+		if latest.UID != replacement.UID {
+			t.Fatalf("expected UID %q, got %q", replacement.UID, latest.UID)
+		}
+		if !reflect.DeepEqual(latest.OwnerReferences, replacement.OwnerReferences) {
+			t.Fatalf("expected ownerReferences %s, got %s", util.DumpJSON(replacement.OwnerReferences), util.DumpJSON(latest.OwnerReferences))
+		}
+		if !reflect.DeepEqual(latest.Spec, replacement.Spec) {
+			t.Fatalf("expected spec %s, got %s", util.DumpJSON(replacement.Spec), util.DumpJSON(latest.Spec))
+		}
+	})
+
+	t.Run("update replaced after conflict retry", func(t *testing.T) {
+		sts := nativeSts(map[string]string{
+			appsv1alpha1.AnnotationAutoGeneratePersistentPodState: "true",
+			appsv1alpha1.AnnotationRequiredPersistentTopology:     podStateZoneTopologyLabel,
+		})
+		original := newPps("pps-uid-old", nativeStsOwner, nativeStsRef, podStateNodeTopologyLabel)
+		replacement := newPps("pps-uid-new", kruiseStsOwner, kruiseStsRef, podStateNodeTopologyLabel)
+
+		var updateCount int
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(sts, kruiseStsDemo.DeepCopy(), original).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if _, ok := obj.(*appsv1beta1.PersistentPodState); ok {
+						updateCount++
+						if updateCount == 1 {
+							if err := c.Delete(ctx, original); err != nil {
+								return err
+							}
+							if err := c.Create(ctx, replacement.DeepCopy()); err != nil {
+								return err
+							}
+							return errors.NewConflict(ppsGR, obj.GetName(), fmt.Errorf("object has been modified"))
+						}
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+			}).
+			Build()
+
+		reconciler := ReconcilePersistentPodState{
+			Client: fakeClient,
+			finder: &controllerfinder.ControllerFinder{Client: fakeClient},
+		}
+		if _, err := reconciler.Reconcile(context.TODO(), req); err != nil {
+			t.Fatalf("reconcile failed, err: %v", err)
+		}
+		if updateCount != 1 {
+			t.Fatalf("expected exactly 1 Update attempt before stopping on ownership change, got %d", updateCount)
+		}
+
+		latest := &appsv1beta1.PersistentPodState{}
+		if err := fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: "ns-test", Name: "test-sts"}, latest); err != nil {
+			t.Fatalf("get PersistentPodState failed, err: %v", err)
+		}
+		if latest.UID != replacement.UID {
+			t.Fatalf("expected UID %q, got %q", replacement.UID, latest.UID)
+		}
+		if !reflect.DeepEqual(latest.OwnerReferences, replacement.OwnerReferences) {
+			t.Fatalf("expected ownerReferences %s, got %s", util.DumpJSON(replacement.OwnerReferences), util.DumpJSON(latest.OwnerReferences))
+		}
+		if !reflect.DeepEqual(latest.Spec, replacement.Spec) {
+			t.Fatalf("expected spec %s, got %s", util.DumpJSON(replacement.Spec), util.DumpJSON(latest.Spec))
+		}
+	})
+
+	t.Run("delete passes UID precondition and preserves replacement on conflict", func(t *testing.T) {
+		sts := nativeSts(map[string]string{
+			appsv1alpha1.AnnotationAutoGeneratePersistentPodState: "false",
+		})
+		original := newPps("pps-uid-old", nativeStsOwner, nativeStsRef, podStateNodeTopologyLabel)
+		replacement := newPps("pps-uid-new", kruiseStsOwner, kruiseStsRef, podStateNodeTopologyLabel)
+
+		var gotDeleteUID *types.UID
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(sts, kruiseStsDemo.DeepCopy(), original).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					if _, ok := obj.(*appsv1beta1.PersistentPodState); ok {
+						var delOpts client.DeleteOptions
+						delOpts.ApplyOptions(opts)
+						if delOpts.Preconditions != nil && delOpts.Preconditions.UID != nil {
+							uid := *delOpts.Preconditions.UID
+							gotDeleteUID = &uid
+						}
+						// Simulate replacement occurring before the API server processes Delete.
+						if err := c.Delete(ctx, original); err != nil {
+							return err
+						}
+						if err := c.Create(ctx, replacement.DeepCopy()); err != nil {
+							return err
+						}
+						// Simulate API-server UID precondition rejection (fake client v0.20.2 does not enforce UID preconditions).
+						if gotDeleteUID == nil || *gotDeleteUID != replacement.UID {
+							return errors.NewConflict(ppsGR, obj.GetName(), fmt.Errorf("UID precondition mismatch"))
+						}
+					}
+					return c.Delete(ctx, obj, opts...)
+				},
+			}).
+			Build()
+
+		reconciler := ReconcilePersistentPodState{
+			Client: fakeClient,
+			finder: &controllerfinder.ControllerFinder{Client: fakeClient},
+		}
+		_, err := reconciler.Reconcile(context.TODO(), req)
+		if !errors.IsConflict(err) {
+			t.Fatalf("expected conflict error to be returned for retry, got: %v", err)
+		}
+		if gotDeleteUID == nil || *gotDeleteUID != original.UID {
+			t.Fatalf("expected delete UID precondition %q, got %v", original.UID, gotDeleteUID)
+		}
+
+		latest := &appsv1beta1.PersistentPodState{}
+		if err := fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: "ns-test", Name: "test-sts"}, latest); err != nil {
+			t.Fatalf("expected replacement PersistentPodState to survive, got err: %v", err)
+		}
+		if latest.UID != replacement.UID {
+			t.Fatalf("expected UID %q, got %q", replacement.UID, latest.UID)
+		}
+		if !reflect.DeepEqual(latest.OwnerReferences, replacement.OwnerReferences) {
+			t.Fatalf("expected ownerReferences %s, got %s", util.DumpJSON(replacement.OwnerReferences), util.DumpJSON(latest.OwnerReferences))
+		}
+		if !reflect.DeepEqual(latest.Spec, replacement.Spec) {
+			t.Fatalf("expected spec %s, got %s", util.DumpJSON(replacement.Spec), util.DumpJSON(latest.Spec))
+		}
+	})
 }

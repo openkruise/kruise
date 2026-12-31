@@ -424,16 +424,26 @@ func (r *ReconcilePersistentPodState) autoGeneratePersistentPodState(req ctrl.Re
 		if reflect.DeepEqual(oldObj.Spec, newObj.Spec) {
 			return nil
 		}
-		objClone := &appsv1beta1.PersistentPodState{}
+		var skipped bool
 		if err = retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-			if err = r.Client.Get(context.TODO(), client.ObjectKey{Namespace: newObj.Namespace, Name: newObj.Name}, objClone); err != nil {
+			objClone := &appsv1beta1.PersistentPodState{}
+			if err := r.Client.Get(context.TODO(), client.ObjectKey{Namespace: newObj.Namespace, Name: newObj.Name}, objClone); err != nil {
 				return err
+			}
+			if !metav1.IsControlledBy(objClone, &workload.Metadata) {
+				skipped = true
+				return nil
 			}
 			objClone.Spec = *newObj.Spec.DeepCopy()
 			return r.Client.Update(context.TODO(), objClone)
 		}); err != nil {
 			klog.ErrorS(err, "Failed to update persistentPodState", "persistentPodState", klog.KObj(newObj))
 			return err
+		}
+		if skipped {
+			klog.InfoS("PersistentPodState is not controlled by the workload, and skip it", "persistentPodState", klog.KObj(newObj),
+				"workload", klog.KRef(ns, name), "apiVersion", apiVersion, "kind", kind)
+			return nil
 		}
 		klog.V(3).InfoS("Updated persistentPodState success", "persistentPodState", klog.KObj(newObj), "oldSpec",
 			util.DumpJSON(oldObj.Spec), "newSpec", util.DumpJSON(newObj.Spec))
@@ -444,7 +454,11 @@ func (r *ReconcilePersistentPodState) autoGeneratePersistentPodState(req ctrl.Re
 	if oldObj == nil {
 		return nil
 	}
-	if err = r.Delete(context.TODO(), oldObj); err != nil {
+	uid := oldObj.UID
+	if err = r.Delete(context.TODO(), oldObj, client.Preconditions{UID: &uid}); err != nil {
+		if errors.IsNotFound(err) {
+			return nil
+		}
 		return err
 	}
 	klog.V(3).InfoS("Deleted StatefulSet persistentPodState", "statefulSet", klog.KRef(ns, name))
