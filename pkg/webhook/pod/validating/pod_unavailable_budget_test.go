@@ -161,6 +161,29 @@ func TestValidateUpdatePodForPub(t *testing.T) {
 			},
 		},
 		{
+			name: "valid update pod, related-pub annotation removed in the same request, reject",
+			oldPod: func() *corev1.Pod {
+				pod := podDemo.DeepCopy()
+				return pod
+			},
+			newPod: func() *corev1.Pod {
+				pod := podDemo.DeepCopy()
+				pod.Spec.Containers[0].Image = "nginx:1.18"
+				delete(pod.Annotations, pubcontrol.PodRelatedPubAnnotation)
+				delete(pod.Annotations, pubcontrol.DeprecatedPodRelatedPubAnnotation)
+				return pod
+			},
+			pub: func() *policyv1beta1.PodUnavailableBudget {
+				pub := pubDemo.DeepCopy()
+				return pub
+			},
+			expectAllow: false,
+			expectPubStatus: func() *policyv1beta1.PodUnavailableBudgetStatus {
+				pubStatus := pubDemo.Status.DeepCopy()
+				return pubStatus
+			},
+		},
+		{
 			name: "valid update pod, reject",
 			oldPod: func() *corev1.Pod {
 				pod := podDemo.DeepCopy()
