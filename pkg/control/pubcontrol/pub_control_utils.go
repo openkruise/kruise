@@ -299,6 +299,16 @@ func isPodNoProtection(pod *corev1.Pod) bool {
 	return false
 }
 
+// knownPubOperations mirrors the enum declared on policyv1beta1.PubOperation. The deprecated
+// annotation carries free-form text, so entries that name no operation have to be dropped instead
+// of being counted as an explicit setting.
+var knownPubOperations = sets.New(
+	policyv1beta1.PubDeleteOperation,
+	policyv1beta1.PubUpdateOperation,
+	policyv1beta1.PubEvictOperation,
+	policyv1beta1.PubResizeOperation,
+)
+
 // getPubProtectOperations returns the effective beta protection list.
 // It prefers the typed beta spec field and falls back to the deprecated annotation for compatibility.
 func getPubProtectOperations(pub *policyv1beta1.PodUnavailableBudget) sets.Set[policyv1beta1.PubOperation] {
@@ -311,10 +321,15 @@ func getPubProtectOperations(pub *policyv1beta1.PodUnavailableBudget) sets.Set[p
 
 	if operationValue := pub.Annotations[policyv1beta1.PubProtectOperationAnnotation]; operationValue != "" {
 		for _, action := range strings.Split(operationValue, ",") {
-			if action == "" {
+			// The v1alpha1 conversion trims each entry and rejects unknown ones before promoting
+			// them into spec.protectOperations, so parse the annotation the same way here. A stray
+			// space or a misspelled operation must not pass for an explicit setting, otherwise it
+			// silently drops the default protection below.
+			operation := policyv1beta1.PubOperation(strings.TrimSpace(action))
+			if !knownPubOperations.Has(operation) {
 				continue
 			}
-			operations.Insert(policyv1beta1.PubOperation(action))
+			operations.Insert(operation)
 		}
 		if operations.Len() > 0 {
 			return operations

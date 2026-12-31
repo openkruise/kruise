@@ -654,6 +654,42 @@ func TestIsNeedPubProtection(t *testing.T) {
 			operation:     policyv1beta1.PubResizeOperation,
 			expectProtect: false,
 		},
+		{
+			name: "pub protect evict when deprecated operation annotation separates values with spaces",
+			getPub: func() *policyv1beta1.PodUnavailableBudget {
+				pub := pubDemo.DeepCopy()
+				pub.Annotations = map[string]string{
+					policyv1beta1.PubProtectOperationAnnotation: string(policyv1beta1.PubDeleteOperation) + ", " + string(policyv1beta1.PubEvictOperation),
+				}
+				return pub
+			},
+			operation:     policyv1beta1.PubEvictOperation,
+			expectProtect: true,
+		},
+		{
+			name: "pub keeps default protection when deprecated operation annotation names no known operation",
+			getPub: func() *policyv1beta1.PodUnavailableBudget {
+				pub := pubDemo.DeepCopy()
+				pub.Annotations = map[string]string{
+					policyv1beta1.PubProtectOperationAnnotation: "delete,evict",
+				}
+				return pub
+			},
+			operation:     policyv1beta1.PubDeleteOperation,
+			expectProtect: true,
+		},
+		{
+			name: "pub keeps default protection when deprecated operation annotation holds only whitespace",
+			getPub: func() *policyv1beta1.PodUnavailableBudget {
+				pub := pubDemo.DeepCopy()
+				pub.Annotations = map[string]string{
+					policyv1beta1.PubProtectOperationAnnotation: " ",
+				}
+				return pub
+			},
+			operation:     policyv1beta1.PubEvictOperation,
+			expectProtect: true,
+		},
 	}
 	for _, cs := range cases {
 		t.Run(cs.name, func(t *testing.T) {
