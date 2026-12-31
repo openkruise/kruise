@@ -18,6 +18,7 @@ package advancedcronjob
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"testing"
@@ -40,6 +41,7 @@ import (
 	utilpointer "k8s.io/utils/pointer"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -510,4 +512,22 @@ func TestWatchJobOwnerEnqueue(t *testing.T) {
 
 	wrongH.Create(context.TODO(), event.TypedCreateEvent[*batchv1.Job]{Object: job}, wrongQ)
 	assert.Equal(t, 0, wrongQ.Len())
+}
+
+func TestUpdateAdvancedJobStatusFailed(t *testing.T) {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(appsv1beta1.AddToScheme(scheme))
+	utilruntime.Must(v1.AddToScheme(scheme))
+
+	job := createJob("job1", broadcastJobTemplate())
+	reconcileJob := createReconcileJobWithBroadcastJobIndex(scheme, job)
+	updateErr := errors.New("etcdserver: request timed out")
+	reconcileJob.Client = interceptor.NewClient(reconcileJob.Client.(client.WithWatch), interceptor.Funcs{
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+			return updateErr
+		},
+	})
+
+	err := reconcileJob.updateAdvancedJobStatus(reconcile.Request{NamespacedName: client.ObjectKeyFromObject(job)}, job)
+	assert.ErrorIs(t, err, updateErr)
 }

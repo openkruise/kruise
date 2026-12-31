@@ -343,8 +343,9 @@ func (r *ReconcileBroadcastJob) Reconcile(_ context.Context, request reconcile.R
 	// update the status
 	job.Status.Failed = failed
 	job.Status.Active = active
-	if err := r.updateJobStatus(request, job); err != nil {
-		klog.ErrorS(err, "Failed to update BroadcastJob", "broadcastJob", klog.KObj(job))
+	if updateErr := r.updateJobStatus(request, job); updateErr != nil {
+		klog.ErrorS(updateErr, "Failed to update BroadcastJob", "broadcastJob", klog.KObj(job))
+		return reconcile.Result{}, updateErr
 	}
 
 	return reconcile.Result{RequeueAfter: requeueAfter}, err
@@ -354,20 +355,20 @@ func (r *ReconcileBroadcastJob) updateJobStatus(request reconcile.Request, job *
 	klog.InfoS("Updating BroadcastJob status", "broadcastJob", klog.KObj(job), "status", job.Status)
 	jobCopy := job.DeepCopy()
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		err := r.Status().Update(context.TODO(), jobCopy)
-		if err == nil {
+		updateErr := r.Status().Update(context.TODO(), jobCopy)
+		if updateErr == nil {
 			return nil
 		}
 
 		updated := &appsv1beta1.BroadcastJob{}
-		err = r.Get(context.TODO(), request.NamespacedName, updated)
+		err := r.Get(context.TODO(), request.NamespacedName, updated)
 		if err == nil {
 			jobCopy = updated.DeepCopy()
 			jobCopy.Status = job.Status
 		} else {
 			utilruntime.HandleError(fmt.Errorf("error getting updated broadcastjob %s/%s from lister: %v", job.Namespace, job.Name, err))
 		}
-		return err
+		return updateErr
 	})
 }
 

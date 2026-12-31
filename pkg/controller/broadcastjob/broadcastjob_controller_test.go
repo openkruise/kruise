@@ -18,6 +18,7 @@ package broadcastjob
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"reflect"
@@ -725,4 +726,22 @@ func TestReconcileJobCreatePodFailedNotCountedAsActive(t *testing.T) {
 	// failed creations must not be counted as active
 	assert.Equal(t, int32(0), retrievedJob.Status.Active)
 	assert.Equal(t, int32(3), retrievedJob.Status.Desired)
+}
+
+func TestReconcileJobStatusUpdateFailed(t *testing.T) {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(appsv1beta1.AddToScheme(scheme))
+	utilruntime.Must(v1.AddToScheme(scheme))
+
+	job := createJob("job-status-update-fail", intstr.FromInt(1))
+	reconcileJob := createReconcileJob(scheme, job)
+	updateErr := errors.New("etcdserver: request timed out")
+	reconcileJob.Client = interceptor.NewClient(reconcileJob.Client.(client.WithWatch), interceptor.Funcs{
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+			return updateErr
+		},
+	})
+
+	_, err := reconcileJob.Reconcile(context.TODO(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(job)})
+	assert.ErrorIs(t, err, updateErr)
 }
