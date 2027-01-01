@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	k8stesting "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -2659,6 +2660,53 @@ func TestSyncNodeImages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSyncNodeImagesUpdatesPullPolicyForNewOwner(t *testing.T) {
+	scheme := runtime.NewScheme()
+	assert.NoError(t, appsv1beta1.AddToScheme(scheme))
+
+	newJob := func(name string, timeout, backoff, ttl int32, deadline int64) *appsv1beta1.ImagePullJob {
+		return &appsv1beta1.ImagePullJob{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID(name)},
+			Spec: appsv1beta1.ImagePullJobSpec{
+				Image: "nginx:1.20",
+				ImagePullJobTemplate: appsv1beta1.ImagePullJobTemplate{
+					PullPolicy: &appsv1beta1.PullPolicy{TimeoutSeconds: ptr.To(timeout), BackoffLimit: ptr.To(backoff)},
+					CompletionPolicy: appsv1beta1.CompletionPolicy{
+						Type:                    appsv1beta1.Always,
+						ActiveDeadlineSeconds:   ptr.To(deadline),
+						TTLSecondsAfterFinished: ptr.To(ttl),
+					},
+				},
+			},
+		}
+	}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(&appsv1beta1.NodeImage{ObjectMeta: metav1.ObjectMeta{Name: "node1"}}).Build()
+	r := &ReconcileImagePullJob{
+		Client: fakeClient,
+		scheme: scheme,
+		clock:  k8stesting.NewFakeClock(time.Now()),
+	}
+
+	oldJob := newJob("old-job", 15, 1, 60, 20)
+	job := newJob("new-job", 1800, 5, 86400, 7200)
+	for _, j := range []*appsv1beta1.ImagePullJob{oldJob, job} {
+		assert.NoError(t, r.syncNodeImages(j, &appsv1beta1.ImagePullJobStatus{}, []string{"node1"}, nil))
+	}
+
+	nodeImage := &appsv1beta1.NodeImage{}
+	assert.NoError(t, fakeClient.Get(context.TODO(), types.NamespacedName{Name: "node1"}, nodeImage))
+	tag := nodeImage.Spec.Images["nginx"].Tags[0]
+	assert.Equal(t, int64(1), tag.Version)
+	assert.Len(t, tag.OwnerReferences, 2)
+	assert.Equal(t, job.Spec.PullPolicy.TimeoutSeconds, tag.PullPolicy.TimeoutSeconds)
+	assert.Equal(t, job.Spec.PullPolicy.BackoffLimit, tag.PullPolicy.BackoffLimit)
+	assert.Equal(t, job.Spec.CompletionPolicy.ActiveDeadlineSeconds, tag.PullPolicy.ActiveDeadlineSeconds)
+	// The controller adds a default and a random offset to the TTL.
+	assert.GreaterOrEqual(t, *tag.PullPolicy.TTLSecondsAfterFinished, *job.Spec.CompletionPolicy.TTLSecondsAfterFinished)
 }
 
 func TestClassifyPullSecretsForJob_ListError(t *testing.T) {
