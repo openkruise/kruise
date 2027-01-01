@@ -965,6 +965,16 @@ func TestCalculateDiffsWithExpectation(t *testing.T) {
 			},
 			expectResult: expectationDiffs{scaleDownNum: 3, scaleDownNumOldRevision: 3},
 		},
+		{
+			name: "[OnDelete without rollingUpdate] specified delete 1 ready pod with replicas=3",
+			set:  createTestOnDeleteCloneSet(3),
+			pods: []*v1.Pod{
+				createTestPod(newRevision, appspub.LifecycleStateNormal, true, true),
+				createTestPod(newRevision, appspub.LifecycleStateNormal, true, false),
+				createTestPod(newRevision, appspub.LifecycleStateNormal, true, false),
+			},
+			expectResult: expectationDiffs{deleteReadyLimit: 1},
+		},
 	}
 
 	defer utilfeature.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PreparingUpdateAsUpdate, true)()
@@ -993,6 +1003,15 @@ func createTestCloneSet(replicas int32, partition, maxUnavailable, maxSurge ints
 		Spec: appsv1beta1.CloneSetSpec{
 			Replicas:       &replicas,
 			UpdateStrategy: appsv1beta1.CloneSetUpdateStrategy{RollingUpdate: &appsv1beta1.RollingUpdateCloneSetStrategy{Partition: &partition, MaxSurge: &maxSurge, MaxUnavailable: &maxUnavailable}},
+		},
+	}
+}
+
+func createTestOnDeleteCloneSet(replicas int32) *appsv1beta1.CloneSet {
+	return &appsv1beta1.CloneSet{
+		Spec: appsv1beta1.CloneSetSpec{
+			Replicas:       &replicas,
+			UpdateStrategy: appsv1beta1.CloneSetUpdateStrategy{Type: appsv1beta1.OnDeleteCloneSetUpdateStrategyType},
 		},
 	}
 }

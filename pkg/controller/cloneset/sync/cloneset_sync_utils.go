@@ -121,9 +121,10 @@ func calculateDiffsWithExpectation(cs *appsv1beta1.CloneSet, pods []*v1.Pod, cur
 		maxUnavailable, _ = intstrutil.GetValueFromIntOrPercent(
 			intstrutil.ValueOrDefault(cs.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable, intstrutil.FromString(appsv1beta1.DefaultCloneSetMaxUnavailable)), replicas, maxSurge == 0)
 	} else {
+		// maxSurge is 0 without rollingUpdate, so the percentage is rounded up
 		defaultMaxUnavailable := intstrutil.FromString(appsv1beta1.DefaultCloneSetMaxUnavailable)
 		maxUnavailable, _ = intstrutil.GetValueFromIntOrPercent(
-			&defaultMaxUnavailable, replicas, false)
+			&defaultMaxUnavailable, replicas, true)
 	}
 	scaleMaxUnavailable, _ = intstrutil.GetValueFromIntOrPercent(
 		intstrutil.ValueOrDefault(cs.Spec.ScaleStrategy.MaxUnavailable, intstrutil.FromInt(math.MaxInt32)), replicas, true)
