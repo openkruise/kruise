@@ -19,6 +19,8 @@ package v1alpha1
 const (
 	// DeletionProtectionKey is a key in object labels and its value can be Always and Cascading.
 	// Currently supports Namespace, CustomResourcesDefinition, Deployment, StatefulSet, ReplicaSet, CloneSet, Advanced StatefulSet, UnitedDeployment.
+	// Service and Ingress are also supported, but only with Always. Cascading has no effect on them.
+	// An object with an unknown non-empty value is forbidden to be deleted, until the label is corrected or removed.
 	DeletionProtectionKey = "policy.kruise.io/delete-protection"
 
 	// DeletionProtectionTypeAlways indicates this object will always be forbidden to be deleted, unless the label is removed.
