@@ -27,6 +27,7 @@ import (
 	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"k8s.io/klog/v2"
@@ -399,8 +400,14 @@ func defaultCalculateInPlaceUpdateSpec(oldRevision, newRevision *apps.Controller
 			}
 		}
 
-		oldBytes, _ := json.Marshal(v1.Pod{ObjectMeta: oldTemp.ObjectMeta})
-		newBytes, _ := json.Marshal(v1.Pod{ObjectMeta: newTemp.ObjectMeta})
+		oldBytes, err := marshalTemplateMetadata(&oldTemp.ObjectMeta)
+		if err != nil {
+			return nil
+		}
+		newBytes, err := marshalTemplateMetadata(&newTemp.ObjectMeta)
+		if err != nil {
+			return nil
+		}
 		patchBytes, err := strategicpatch.CreateTwoWayMergePatch(oldBytes, newBytes, &v1.Pod{})
 		if err != nil {
 			return nil
@@ -409,6 +416,23 @@ func defaultCalculateInPlaceUpdateSpec(oldRevision, newRevision *apps.Controller
 	}
 
 	return updateSpec
+}
+
+// marshalTemplateMetadata marshals the template metadata into a Pod that is used to calculate the MetaDataPatch.
+// It keeps empty labels and annotations as `{}`. If they were omitted, removing the last annotation from the template
+// would be calculated as `{"metadata":{"annotations":null}}`, which removes all annotations from the Pod, including
+// those added by webhooks, other controllers and node components.
+func marshalTemplateMetadata(objMeta *metav1.ObjectMeta) ([]byte, error) {
+	metadata, err := runtime.DefaultUnstructuredConverter.ToUnstructured(objMeta)
+	if err != nil {
+		return nil, err
+	}
+	for _, field := range []string{"labels", "annotations"} {
+		if _, exists := metadata[field]; !exists {
+			metadata[field] = map[string]interface{}{}
+		}
+	}
+	return json.Marshal(map[string]interface{}{"metadata": metadata})
 }
 
 // DefaultCheckInPlaceUpdateCompleted checks whether imageID in pod status has been changed since in-place update.
