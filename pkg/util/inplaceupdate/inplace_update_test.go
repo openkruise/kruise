@@ -159,6 +159,104 @@ func TestCalculateInPlaceUpdateSpec(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsPodMetadataNotFromTemplate(t *testing.T) {
+	const envFromAnnotation = `,"env":[{"name":"TEST_ENV","valueFrom":{"fieldRef":{"apiVersion":"v1","fieldPath":"metadata.annotations['config']"}}}]`
+
+	cases := []struct {
+		name                string
+		oldMetadata         string
+		newMetadata         string
+		containerEnv        string
+		podLabels           map[string]string
+		podAnnotations      map[string]string
+		expectedLabels      map[string]string
+		expectedAnnotations map[string]string
+	}{
+		{
+			name:                "remove one of the template annotations",
+			oldMetadata:         `{"labels":{"app":"foo"},"annotations":{"note":"v1","keep":"v1"}}`,
+			newMetadata:         `{"labels":{"app":"foo"},"annotations":{"keep":"v1"}}`,
+			podLabels:           map[string]string{"app": "foo", "injected": "l"},
+			podAnnotations:      map[string]string{"note": "v1", "keep": "v1", "injected": "a"},
+			expectedLabels:      map[string]string{"app": "foo", "injected": "l"},
+			expectedAnnotations: map[string]string{"keep": "v1", "injected": "a"},
+		},
+		{
+			name:                "remove the last template annotation",
+			oldMetadata:         `{"labels":{"app":"foo"},"annotations":{"note":"v1"}}`,
+			newMetadata:         `{"labels":{"app":"foo"}}`,
+			podLabels:           map[string]string{"app": "foo", "injected": "l"},
+			podAnnotations:      map[string]string{"note": "v1", "injected": "a"},
+			expectedLabels:      map[string]string{"app": "foo", "injected": "l"},
+			expectedAnnotations: map[string]string{"injected": "a"},
+		},
+		{
+			name:                "remove an annotation and update the only other one, which is referenced by env",
+			oldMetadata:         `{"labels":{"app":"foo"},"annotations":{"note":"v1","config":"v1"}}`,
+			newMetadata:         `{"labels":{"app":"foo"},"annotations":{"config":"v2"}}`,
+			containerEnv:        envFromAnnotation,
+			podLabels:           map[string]string{"app": "foo", "injected": "l"},
+			podAnnotations:      map[string]string{"note": "v1", "config": "v1", "injected": "a"},
+			expectedLabels:      map[string]string{"app": "foo", "injected": "l"},
+			expectedAnnotations: map[string]string{"config": "v2", "injected": "a"},
+		},
+		{
+			name:                "remove the last template label",
+			oldMetadata:         `{"labels":{"note":"v1"}}`,
+			newMetadata:         `{}`,
+			podLabels:           map[string]string{"note": "v1", "injected": "l"},
+			podAnnotations:      map[string]string{"injected": "a"},
+			expectedLabels:      map[string]string{"injected": "l"},
+			expectedAnnotations: map[string]string{"injected": "a"},
+		},
+		{
+			name:                "add the first template annotation",
+			oldMetadata:         `{"labels":{"app":"foo"}}`,
+			newMetadata:         `{"labels":{"app":"foo"},"annotations":{"note":"v1"}}`,
+			podLabels:           map[string]string{"app": "foo", "injected": "l"},
+			podAnnotations:      map[string]string{"injected": "a"},
+			expectedLabels:      map[string]string{"app": "foo", "injected": "l"},
+			expectedAnnotations: map[string]string{"note": "v1", "injected": "a"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer utilfeature.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlaceUpdateEnvFromMetadata, true)()
+
+			newRevision := func(name, metadata string) *apps.ControllerRevision {
+				raw := fmt.Sprintf(`{"spec":{"template":{"$patch":"replace","metadata":%s,"spec":{"containers":[{"name":"c1","image":"foo"%s}]}}}}`, metadata, tc.containerEnv)
+				return &apps.ControllerRevision{ObjectMeta: metav1.ObjectMeta{Name: name}, Data: runtime.RawExtension{Raw: []byte(raw)}}
+			}
+			pod := &v1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pod-0", Labels: tc.podLabels, Annotations: tc.podAnnotations},
+				Spec:       v1.PodSpec{Containers: []v1.Container{{Name: "c1", Image: "foo"}}},
+			}
+			cli := fake.NewClientBuilder().WithObjects(pod).Build()
+			ctrl := New(cli, revisionadapter.NewDefaultImpl())
+
+			res := ctrl.Update(pod, newRevision("old-revision", tc.oldMetadata), newRevision("new-revision", tc.newMetadata), nil)
+			if !res.InPlaceUpdate || res.UpdateErr != nil {
+				t.Fatalf("expected pod to be in-place updated, got %+v", res)
+			}
+
+			got := &v1.Pod{}
+			if err := cli.Get(context.TODO(), types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}, got); err != nil {
+				t.Fatalf("failed to get pod: %v", err)
+			}
+			// these are written by the in-place update itself
+			delete(got.Labels, apps.ControllerRevisionHashLabelKey)
+			delete(got.Annotations, appspub.InPlaceUpdateStateKey)
+			if !reflect.DeepEqual(got.Labels, tc.expectedLabels) {
+				t.Fatalf("expected labels %v, got %v", tc.expectedLabels, got.Labels)
+			}
+			if !reflect.DeepEqual(got.Annotations, tc.expectedAnnotations) {
+				t.Fatalf("expected annotations %v, got %v", tc.expectedAnnotations, got.Annotations)
+			}
+		})
+	}
+}
+
 func TestCheckInPlaceUpdateCompleted(t *testing.T) {
 	succeedPods := []*v1.Pod{
 		{
