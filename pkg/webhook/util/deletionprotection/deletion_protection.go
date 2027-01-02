@@ -19,6 +19,7 @@ package deletionprotection
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -45,6 +46,7 @@ func ValidateWorkloadDeletion(obj metav1.Object, replicas *int32) error {
 			return fmt.Errorf("forbidden by ResourcesProtectionDeletion for %s=%s and replicas %d>0", policyv1alpha1.DeletionProtectionKey, val, *replicas)
 		}
 	default:
+		return validateUnknownValue(val, policyv1alpha1.DeletionProtectionTypeAlways, policyv1alpha1.DeletionProtectionTypeCascading)
 	}
 	return nil
 }
@@ -56,7 +58,10 @@ func ValidateServiceDeletion(service *v1.Service) error {
 	switch val := service.Labels[policyv1alpha1.DeletionProtectionKey]; val {
 	case policyv1alpha1.DeletionProtectionTypeAlways:
 		return fmt.Errorf("forbidden by ResourcesProtectionDeletion for %s=%s", policyv1alpha1.DeletionProtectionKey, val)
+	case policyv1alpha1.DeletionProtectionTypeCascading:
+		// Cascading has no effect on Service
 	default:
+		return validateUnknownValue(val, policyv1alpha1.DeletionProtectionTypeAlways)
 	}
 	return nil
 }
@@ -68,7 +73,10 @@ func ValidateIngressDeletion(obj metav1.Object) error {
 	switch val := obj.GetLabels()[policyv1alpha1.DeletionProtectionKey]; val {
 	case policyv1alpha1.DeletionProtectionTypeAlways:
 		return fmt.Errorf("forbidden by ResourcesProtectionDeletion for %s=%s", policyv1alpha1.DeletionProtectionKey, val)
+	case policyv1alpha1.DeletionProtectionTypeCascading:
+		// Cascading has no effect on Ingress
 	default:
+		return validateUnknownValue(val, policyv1alpha1.DeletionProtectionTypeAlways)
 	}
 	return nil
 }
@@ -111,6 +119,7 @@ func ValidateNamespaceDeletion(c client.Client, namespace *v1.Namespace) error {
 			return fmt.Errorf("forbidden by ResourcesProtectionDeletion for %s=%s and \"Bound\" status pvc %d>0", policyv1alpha1.DeletionProtectionKey, val, boundCount)
 		}
 	default:
+		return validateUnknownValue(val, policyv1alpha1.DeletionProtectionTypeAlways, policyv1alpha1.DeletionProtectionTypeCascading)
 	}
 	return nil
 }
@@ -143,6 +152,18 @@ func ValidateCRDDeletion(c client.Client, obj metav1.Object, gvk schema.GroupVer
 			return fmt.Errorf("forbidden by ResourcesProtectionDeletion for %s=%s and active CRs %d>0", policyv1alpha1.DeletionProtectionKey, val, activeCount)
 		}
 	default:
+		return validateUnknownValue(val, policyv1alpha1.DeletionProtectionTypeAlways, policyv1alpha1.DeletionProtectionTypeCascading)
 	}
 	return nil
+}
+
+// validateUnknownValue refuses the deletion if the protection label has an unknown value,
+// so that a misspelled value does not silently leave the object unprotected.
+// An empty value is the same as no label.
+func validateUnknownValue(val string, supported ...string) error {
+	if val == "" {
+		return nil
+	}
+	return fmt.Errorf("forbidden by ResourcesProtectionDeletion for unknown value %q of label %s, supported values: %s; correct or remove the label",
+		val, policyv1alpha1.DeletionProtectionKey, strings.Join(supported, ", "))
 }
